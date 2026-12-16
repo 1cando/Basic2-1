@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+/data/
+*.csv
+!tests/**/*.csv
+.mypy_cache/
