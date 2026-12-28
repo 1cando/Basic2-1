@@ -13,20 +13,31 @@
 Python 으로 파일 입출력 기반 가계부 콘솔 프로그램을 만든다. 데이터는 프로그램 종료 후에도 유지되도록 JSONL 또는 CSV 로 영구 저장하고,
 저장 파일은 **제너레이터로 스트리밍** 처리하며, 공통 기능은 **데코레이터**로 분리하고, **타입 힌트**로 계약을 명확히 하며, **모듈 분리**로 유지보수 가능한 구조를 만든다.
 
-### 최종 결과물 (필수 기능 10가지) 및 구현 현황
+### 최종 결과물 — 기능별 입력/요청 · 출력/화면
 
-| # | 기능 | 요구 사항 | 구현 |
+다음 9가지 기능이 모두 동작합니다. 명령 앞에는 `python -m budget_app` 을 붙여 실행합니다.
+
+| # | 기능 | 입력/요청 | 출력/화면 |
 | --- | --- | --- | --- |
-| 1 | 거래 추가 `add` | 대화형 입력(날짜/타입/카테고리/금액/메모/태그) → 저장 성공 + id 출력 | ✅ 잘못된 값은 오류+힌트 후 재입력 |
-| 2 | 거래 목록 `list` | `--limit`, 최신순, 스트리밍 | ✅ `heapq.nlargest` 로 상위 N개만 메모리 유지 |
-| 3 | 거래 검색 `search` | `--from/--to`, `--category`, `--type`, `--q`, `--tag`, 최신순 | ✅ 제너레이터 파이프라인 필터 |
-| 4 | 월별 요약 `summary` | `--month`, `--top N`, 총수입/총지출/잔액 + 지출 TOP N, 데이터 없음 표시 | ✅ 1회 순회 집계 |
-| 5 | 예산 `budget` | `budget set --month --amount`, summary 에 사용률/초과 경고 | ✅ `set/show/list`, 80% 이상 주의·초과 경고 |
-| 6 | 카테고리 `category` | `add/list/remove`, 사용 중 카테고리 처리 | ✅ 사용 중이면 삭제 차단, `--replace` 로 대체 후 삭제 |
-| 7 | 거래 수정 `update` | `--id` 기반, 없는 id 처리 | ✅ **옵션 방식(안 A)으로 고정** |
-| 8 | 거래 삭제 `delete` | `delete --id`, 없는 id 처리 | ✅ |
-| 9 | 가져오기/내보내기 | `import --from <csv>`, `export --out <csv> --month` 또는 `--from/--to` | ✅ 처리 건수 출력, 잘못된 행은 사유와 함께 skip |
-| 10 | 영구 저장 + README | 3개 이상 파일, 실행법/파일 형식/명령 예시/CSV 스키마 문서화 | ✅ `transactions/categories/budgets.jsonl` |
+| 1 | 거래 추가 `add` | `add` 실행 후 **대화형 입력**: 날짜(YYYY-MM-DD) → 타입(income/expense) → 카테고리(등록된 목록 안내) → 금액(양수) → 메모(선택) → 태그(쉼표 구분, 선택) | `[저장 완료] id=TX-000001`<br>잘못된 값은 `[오류]` + `[힌트]` 를 보여 주고 같은 항목을 다시 묻습니다. |
+| 2 | 거래 목록 `list` | `list [--limit N]` (기본 20) | 최신순(날짜 → 등록 순서) 거래 표: `ID \| 날짜 \| 타입 \| 카테고리 \| 금액 \| 메모 \| 태그` + `최신순 N건 표시`<br>파일은 제너레이터로 한 줄씩 읽고 상위 N건만 메모리에 둡니다(스트리밍). 거래가 없으면 `[데이터 없음]` |
+| 3 | 거래 검색 `search` | `search [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--category C] [--type income\|expense] [--q 키워드] [--tag 태그] [--limit N]` (조건은 AND 로 결합) | 조건에 맞는 거래 표(최신순) + `검색 결과 N건`<br>없으면 `[검색 결과 없음]`, `--from` 이 `--to` 보다 늦으면 `[오류]` |
+| 4 | 월별 요약 `summary` | `summary --month YYYY-MM [--top N]` (기본 3) | `총 수입` / `총 지출` / `잔액(총수입-총지출)` + `지출 TOP N` (카테고리, 금액, 비율)<br>거래가 없는 달은 `[데이터 없음] YYYY-MM 에 등록된 거래가 없습니다.` |
+| 5 | 예산 설정/조회 `budget` | `budget set --month YYYY-MM --amount 금액` (같은 달은 덮어씀)<br>`budget show --month YYYY-MM`, `budget list` | `[저장 완료] 2024-01 예산 500,000원`<br>이후 `summary` 에 `예산: 500,000원 (사용률 43.0%)` 표시. 80% 이상이면 `[주의]`, 초과하면 `[경고] 예산을 N원 초과했습니다!` |
+| 6 | 카테고리 관리 `category` | `category list`<br>`category add [이름]` (이름 생략 시 `카테고리명:` 대화형)<br>`category remove [이름] [--replace 대체카테고리]` | 목록: `- food` 형식<br>추가: `[저장 완료] category=cafe` (중복이면 `[오류]`)<br>삭제: `[삭제 완료] category=food`. **사용 중이면 삭제를 막고** 사용 건수와 `--replace` 사용법을 안내. `--replace` 를 주면 `[이동 완료] N건 ... 변경` 후 삭제 |
+| 7 | 거래 수정 `update` | **옵션 방식으로 고정**: `update --id <id> [--date] [--type] [--category] [--amount] [--memo] [--tags]` (지정한 항목만 변경, `--memo ""` 로 지우기) | 성공: `[수정 완료] id=...` + `이전:` / `이후:` 비교<br>실패: 없는 id → `[오류] 없는 데이터입니다: id=...` (종료 코드 3), 수정 항목 없음 → `[오류]` |
+| 8 | 거래 삭제 `delete` | `delete --id <id>` | 성공: `[삭제 완료] TX-000003 \| 2024-01-12 \| ...`<br>실패: 없는 id → `[오류] 없는 데이터입니다: id=...` (종료 코드 3) |
+| 9 | 가져오기/내보내기 `import` / `export` | `import --from <csv>`<br>`export --out <csv> --month YYYY-MM` 또는 `export --out <csv> --from YYYY-MM-DD --to YYYY-MM-DD` (기간 조건 필수, 검색 조건도 함께 사용 가능) | import: `[완료] imported=N, skipped=M` (잘못된 행은 `[건너뜀] n행: 사유`)<br>export: `[완료] export.csv (N records)` → 헤더가 포함된 UTF-8 CSV 파일 생성<br>기간 조건이 없으면 `[오류]` |
+
+**추가 조건 (최종 결과물의 필수 구성)**
+
+| 조건 | 충족 내용 |
+| --- | --- |
+| 데이터는 3개 이상 파일로 영구 저장 | `data/transactions.jsonl`, `data/categories.jsonl`, `data/budgets.jsonl` (JSONL). 첫 실행 시 자동 생성, `--data-dir` 로 위치 변경 |
+| README 에 실행 방법 | [1. 실행 방법](#1-실행-방법) |
+| README 에 저장 파일 위치/형식 | [5. 저장 파일 위치/형식](#5-저장-파일-위치형식) |
+| README 에 주요 명령 예시 | [2. 명령 요약](#2-명령-요약), [3. 주요 명령 예시](#3-주요-명령-예시) |
+| README 에 import/export CSV 스키마 | [6. import/export CSV 스키마](#6-importexport-csv-스키마) |
 
 ### 주요 요구/제약 사항 체크리스트
 
