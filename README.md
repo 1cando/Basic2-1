@@ -534,32 +534,6 @@ $ head -n 2 data/recurring.jsonl
 {"id": "RC-0002", "type": "expense", "category": "rent", "amount": 500000, "day": 31, "memo": "월세", "tags": ["fixed"], "start": "2024-03", "end": "2024-06", "applied": ["2024-04"]}
 ```
 
-### 주요 요구/제약 사항 체크리스트
-
-- [x] 실행: `python -m budget_app <command> [options]`, 모든 명령 `--help` 지원
-- [x] 입력 기본은 대화형(`add`, 이름 생략 시 `category add/remove`), 조회/입출력/삭제/수정은 옵션 인자
-- [x] 데이터 모델: `Transaction` dataclass (id, type, date, amount, category, memo, tags) + 2개 이상 클래스
-- [x] 입력 검증: 날짜 형식, 음수/0 금액, 허용되지 않은 type, 존재하지 않는 category
-- [x] 저장: **JSONL** 선택, 3개 파일(+ 보너스 반복 내역 1개) 분리, 기본 `./data`, `--data-dir` 로 변경 가능
-- [x] 재실행 후에도 거래/카테고리/예산 유지 → [재실행 후 데이터 유지 확인](#재실행-후-데이터-유지-확인)
-- [x] 초기 실행: 파일 자동 생성 + 안내 메시지, 카테고리가 비어 있으면 **기본 카테고리 자동 생성(안 A)**
-- [x] update/delete: 임시 파일에 전체 재작성 후 `os.replace` 로 **원자적 교체**
-- [x] 데코레이터: 예외 처리 / 실행 로그 / 실행 시간 측정 3종 구현·적용
-- [x] 오류는 스택트레이스 대신 `[오류] 원인` + `[힌트] 해결 방법`, 정상 0 / 오류 0 이 아닌 종료 코드
-- [x] 모듈 분리: 모델 / 검증 / 저장소 / 서비스 / CLI / 포맷터 / 데코레이터 / 예외
-- [x] 외부 라이브러리 없음(표준 라이브러리만)
-
-### 보너스 과제
-
-4개 모두 구현했습니다. 상세 설명·핵심 코드·실행 화면은 [8. 보너스 과제 상세](#8-보너스-과제-상세) 에 있습니다.
-
-| 보너스 | 구현 요약 |
-| --- | --- |
-| 백업 기능 | ✅ `backup` → `data/backups/YYYYMMDD-HHMMSS/` 에 데이터 파일 4개 복사, 그대로 복사해 복구 |
-| 반복 내역 기능 | ✅ `recurring add/list/remove/apply` — 규칙 등록 후 특정 월 거래 자동 생성, 말일 보정·기간·중복 방지 |
-| 출력 포맷 테이블 정렬 | ✅ `formatters.py` — 한글(2칸 폭)까지 고려한 열 정렬, 금액 오른쪽 정렬 |
-| 저장 원자성 강화 | ✅ `storage.atomic_write_lines` — 임시 파일 + `fsync` + `os.replace`, 실패 시 원본 보존 |
-
 ### 학습 목표 (스스로 설명할 수 있어야 하는 것)
 1. 파일 기반 저장(JSONL/CSV)으로 CRUD/검색/요약/입출력 구현 → [5. 저장 파일](#5-저장-파일-위치형식)
 2. 모델/저장소/서비스/CLI 계층의 책임 → [7. 설계 설명](#7-설계-설명)
@@ -743,12 +717,14 @@ def handle_errors(func: Callable[P, int]) -> Callable[P, int]: ...  # ParamSpec 
 
 ## 8. 보너스 과제 상세
 
-| 보너스 | 배움 포인트 | 구현 위치 | 상태 |
+보너스 과제 4개를 모두 구현했습니다. 아래 표에서 요약을 보고, 각 항목에서 상세 설명·핵심 코드·실행 화면을 확인할 수 있습니다.
+
+| 보너스 | 구현 요약 | 배움 포인트 | 구현 위치 |
 | --- | --- | --- | --- |
-| [8.1 백업 기능](#81-백업-기능) | 파일 처리 + 운영 안전장치(복구 가능성) | `services.BackupService` | ✅ |
-| [8.2 반복 내역 기능](#82-반복-내역-기능) | 규칙 기반 데이터 생성 + 예외 처리 | `models.RecurringRule`, `storage.RecurringStore`, `services.RecurringService` | ✅ |
-| [8.3 출력 포맷 테이블 정렬](#83-출력-포맷-테이블-정렬) | 콘솔 UX + 포맷터 분리 | `formatters.py` | ✅ |
-| [8.4 저장 원자성 강화](#84-저장-원자성-강화) | 파일 기반 트랜잭션/원자성 사고 | `storage.atomic_write_lines`, `rewrite_each` | ✅ |
+| ✅ [8.1 백업 기능](#81-백업-기능) | `backup` → `data/backups/YYYYMMDD-HHMMSS/` 에 데이터 파일 4개 복사, 그대로 복사해 복구 | 파일 처리 + 운영 안전장치(복구 가능성) | `services.BackupService` |
+| ✅ [8.2 반복 내역 기능](#82-반복-내역-기능) | `recurring add/list/remove/apply` — 규칙 등록 후 특정 월 거래 자동 생성, 말일 보정·기간·중복 방지 | 규칙 기반 데이터 생성 + 예외 처리 | `models.RecurringRule`, `storage.RecurringStore`, `services.RecurringService` |
+| ✅ [8.3 출력 포맷 테이블 정렬](#83-출력-포맷-테이블-정렬) | 한글(2칸 폭)까지 고려한 열 정렬, 금액 오른쪽 정렬 | 콘솔 UX + 포맷터 분리 | `formatters.py` |
+| ✅ [8.4 저장 원자성 강화](#84-저장-원자성-강화) | 임시 파일 + `fsync` + `os.replace`, 실패 시 원본 보존 | 파일 기반 트랜잭션/원자성 사고 | `storage.atomic_write_lines`, `rewrite_each` |
 
 ### 8.1 백업 기능
 
