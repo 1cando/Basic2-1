@@ -8,6 +8,8 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -234,6 +236,88 @@ class CliTest(unittest.TestCase):
         backups = list((self.data / "backups").iterdir())
         self.assertEqual(len(backups), 1)
         self.assertTrue((backups[0] / TRANSACTIONS_FILE).exists())
+
+
+class RecurringTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.data = Path(self._tmp.name) / "data"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def add_rule(self, answers: str) -> tuple[int, str, str]:
+        return run(self.data, "recurring", "add", stdin=answers)
+
+    def test_add_validates_and_list(self) -> None:
+        # 일(day) 40 → 재입력, 시작 > 종료 → 재입력
+        code, out, err = self.add_rule("expense\nrent\n500000\n40\n31\n월세\nfixed\n2024-03\n2024-01\n2024-06\n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("[저장 완료] id=RC-0001", out)
+        self.assertEqual(err.count("[오류]"), 2)
+        _, out, _ = run(self.data, "recurring", "list")
+        self.assertIn("2024-03 ~ 2024-06", out)
+        self.assertTrue((self.data / "recurring.jsonl").exists())
+
+    def test_apply_creates_once_per_month_and_clamps_day(self) -> None:
+        self.add_rule("income\nsalary\n3000000\n25\n월급\n\n\n\n")
+        self.add_rule("expense\nrent\n500000\n31\n월세\nfixed\n2024-01\n2024-03\n")
+        code, out, _ = run(self.data, "recurring", "apply", "--month", "2024-02")
+        self.assertEqual(code, 0)
+        self.assertIn("created=2, skipped=0", out)
+        self.assertIn("2024-02-29", out)  # 31일 → 윤년 2월 말일
+        self.assertIn("2024-02-25", out)
+
+        code, out, _ = run(self.data, "recurring", "apply", "--month", "2024-02")
+        self.assertIn("created=0, skipped=2", out)  # 같은 달 중복 생성 방지
+
+        _, out, _ = run(self.data, "recurring", "apply", "--month", "2024-04")
+        self.assertIn("created=1, skipped=0", out)  # 월세는 2024-03 까지
+
+        _, out, _ = run(self.data, "summary", "--month", "2024-02")
+        self.assertIn("3,000,000원", out)
+        self.assertIn("500,000원", out)
+
+    def test_category_in_use_by_rule_and_remove(self) -> None:
+        self.add_rule("expense\nrent\n500000\n5\n\n\n\n\n")
+        code, _, err = run(self.data, "category", "remove", "rent")
+        self.assertNotEqual(code, 0)
+        self.assertIn("반복 내역 1건", err)
+        code, out, _ = run(self.data, "category", "remove", "rent", "--replace", "etc")
+        self.assertEqual(code, 0)
+        _, out, _ = run(self.data, "recurring", "list")
+        self.assertIn("etc", out)
+
+        code, _, err = run(self.data, "recurring", "remove", "--id", "RC-0099")
+        self.assertEqual(code, 3)
+        self.assertEqual(run(self.data, "recurring", "remove", "--id", "RC-0001")[0], 0)
+        _, out, _ = run(self.data, "recurring", "list")
+        self.assertIn("데이터 없음", out)
+
+
+class PersistenceTest(unittest.TestCase):
+    """프로그램을 별도 프로세스로 여러 번 실행해도 데이터가 유지되는지 확인한다."""
+
+    def test_data_survives_restart(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            data = str(Path(tmp) / "data")
+
+            def cli(*args: str, stdin: str = "") -> str:
+                proc = subprocess.run(
+                    [sys.executable, "-m", "budget_app", "--data-dir", data, *args],
+                    input=stdin, capture_output=True, text=True, cwd=repo_root, check=True,
+                )
+                return proc.stdout
+
+            cli("add", stdin="2024-01-15\nexpense\nfood\n15000\n점심\nmeal\n")
+            cli("category", "add", "cafe")
+            cli("budget", "set", "--month", "2024-01", "--amount", "500000")
+            # 새 프로세스(= 재실행)에서 다시 읽는다
+            self.assertIn("TX-000001", cli("list"))
+            self.assertIn("- cafe", cli("category", "list"))
+            self.assertIn("500,000원", cli("budget", "show", "--month", "2024-01"))
+            self.assertIn("사용률 3.0%", cli("summary", "--month", "2024-01"))
 
 
 class RepositoryTest(unittest.TestCase):

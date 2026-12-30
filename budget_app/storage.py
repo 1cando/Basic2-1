@@ -4,6 +4,7 @@
   - transactions.jsonl : 거래 내역
   - categories.jsonl   : 카테고리 목록
   - budgets.jsonl      : 월 예산
+  - recurring.jsonl    : 반복 내역 규칙 (보너스)
 
 읽기는 모두 제너레이터(yield)로 한 줄씩 스트리밍하고,
 수정/삭제는 '임시 파일에 전체 재작성 → os.replace 로 원자적 교체' 방식을 쓴다.
@@ -20,12 +21,21 @@ from pathlib import Path
 from typing import Any
 
 from .errors import StorageError
-from .models import Budget, Transaction, format_tx_id, parse_tx_number
+from .models import (
+    Budget,
+    RecurringRule,
+    Transaction,
+    format_rule_id,
+    format_tx_id,
+    parse_rule_number,
+    parse_tx_number,
+)
 
 TRANSACTIONS_FILE = "transactions.jsonl"
 CATEGORIES_FILE = "categories.jsonl"
 BUDGETS_FILE = "budgets.jsonl"
-DATA_FILES: tuple[str, ...] = (TRANSACTIONS_FILE, CATEGORIES_FILE, BUDGETS_FILE)
+RECURRING_FILE = "recurring.jsonl"
+DATA_FILES: tuple[str, ...] = (TRANSACTIONS_FILE, CATEGORIES_FILE, BUDGETS_FILE, RECURRING_FILE)
 
 DEFAULT_CATEGORIES: tuple[str, ...] = ("food", "transport", "rent", "salary", "etc")
 
@@ -248,3 +258,44 @@ class BudgetStore:
         others = [b for b in self.iter_all() if b.month != budget.month]
         merged = sorted([*others, budget], key=lambda b: b.month)
         self.file.rewrite(b.to_record() for b in merged)
+
+
+class RecurringStore:
+    """반복 내역 규칙 저장소 (recurring.jsonl)."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.file = JsonlFile(data_dir / RECURRING_FILE)
+
+    def ensure(self) -> bool:
+        return self.file.ensure()
+
+    def iter_all(self) -> Iterator[RecurringRule]:
+        for record in self.file.stream():
+            try:
+                yield RecurringRule.from_record(record)
+            except (KeyError, ValueError, TypeError):
+                _warn(f"잘못된 반복 내역 레코드를 건너뜁니다: {record.get('id', '?')}")
+
+    def next_id(self) -> str:
+        last = max((parse_rule_number(r.id) for r in self.iter_all()), default=0)
+        return format_rule_id(last + 1)
+
+    def get(self, rule_id: str) -> RecurringRule | None:
+        return next((r for r in self.iter_all() if r.id == rule_id), None)
+
+    def add(self, rule: RecurringRule) -> None:
+        self.file.append([rule.to_record()])
+
+    def rewrite_each(self, transform: Callable[[RecurringRule], RecurringRule | None]) -> None:
+        """transform 결과로 원자적 재작성. None 이면 삭제."""
+
+        def records() -> Iterator[dict[str, Any]]:
+            for rule in self.iter_all():
+                result = transform(rule)
+                if result is not None:
+                    yield result.to_record()
+
+        self.file.rewrite(records())
+
+    def count_by_category(self, category: str) -> int:
+        return sum(1 for r in self.iter_all() if r.category == category)

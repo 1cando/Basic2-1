@@ -252,7 +252,7 @@ $ python -m budget_app category remove travel
 [삭제 완료] category=travel
 
 $ python -m budget_app category remove cafe
-[오류] 'cafe' 카테고리를 사용하는 거래가 1건 있어 삭제할 수 없습니다.
+[오류] 'cafe' 카테고리를 사용하는 거래 1건이 있어 삭제할 수 없습니다.
 [힌트] 대체 카테고리를 지정하세요. 예: category remove cafe --replace etc
 $ echo $?
 1
@@ -400,17 +400,111 @@ $ echo $?
 
 | 조건 | 충족 내용 |
 | --- | --- |
-| 데이터는 3개 이상 파일로 영구 저장 | `data/transactions.jsonl`, `data/categories.jsonl`, `data/budgets.jsonl` (JSONL). 첫 실행 시 자동 생성, `--data-dir` 로 위치 변경 |
+| 데이터는 3개 이상 파일로 영구 저장 | `data/transactions.jsonl`, `data/categories.jsonl`, `data/budgets.jsonl` + 보너스 `data/recurring.jsonl` (JSONL 4개). 첫 실행 시 자동 생성, `--data-dir` 로 위치 변경 |
+| 재실행 후에도 거래/카테고리/예산 유지 | 아래 [재실행 후 데이터 유지 확인](#재실행-후-데이터-유지-확인), 테스트 `PersistenceTest` |
 | README 에 실행 방법 | [1. 실행 방법](#1-실행-방법) |
 | README 에 저장 파일 위치/형식 | [5. 저장 파일 위치/형식](#5-저장-파일-위치형식) |
 | README 에 주요 명령 예시 | 위 기능별 입력/요청 · 출력/화면, [2. 명령 요약](#2-명령-요약) |
 | README 에 import/export CSV 스키마 | [6. import/export CSV 스키마](#6-importexport-csv-스키마) |
 
+#### 재실행 후 데이터 유지 확인
+
+명령 하나가 실행될 때마다 프로그램이 시작되고 끝납니다. 즉 **모든 명령 실행이 '종료 후 재실행'** 이고, 데이터는 메모리가 아니라 `data/` 폴더의 파일에만 있습니다. 아래는 빈 폴더에서 거래/카테고리/예산을 저장한 뒤, **매번 새 `python` 프로세스로 다시 실행**해 그대로 남아 있는지 확인한 실제 화면입니다.
+
+| 데이터 | 저장 파일 | 저장하는 명령 | 재실행 후 확인 명령 |
+| --- | --- | --- | --- |
+| 거래 | `data/transactions.jsonl` | `add`, `import`, `update`, `delete`, `recurring apply` | `list`, `search`, `summary` |
+| 카테고리 | `data/categories.jsonl` | `category add/remove` | `category list` |
+| 예산 | `data/budgets.jsonl` | `budget set` | `budget show/list`, `summary` |
+| 반복 내역 (보너스) | `data/recurring.jsonl` | `recurring add/remove/apply` | `recurring list` |
+
+**입력/요청** ① 첫 실행: 데이터 저장
+
+```bash
+python -m budget_app category add cafe
+python -m budget_app add
+python -m budget_app budget set --month 2024-01 --amount 300000
+```
+
+**출력/화면**
+
+```text
+$ python -m budget_app category add cafe
+[초기화] 저장 폴더를 만들었습니다: data
+[초기화] 기본 카테고리를 생성했습니다: food, transport, rent, salary, etc
+[저장 완료] category=cafe
+
+$ python -m budget_app add
+새 거래를 입력하세요. (Ctrl+C 로 취소)
+날짜(YYYY-MM-DD): 2024-01-15
+타입(income/expense): expense
+  등록된 카테고리: food, transport, rent, salary, etc, cafe
+카테고리: cafe
+금액(양수): 4500
+메모(선택): 라떼
+태그(쉼표로 구분, 없으면 엔터): coffee
+[저장 완료] id=TX-000001
+
+$ python -m budget_app budget set --month 2024-01 --amount 300000
+[저장 완료] 2024-01 예산 300,000원
+```
+
+**입력/요청** ② 프로그램을 다시 실행해 확인 (각 명령이 새 프로세스)
+
+```bash
+python -m budget_app list
+python -m budget_app category list
+python -m budget_app budget show --month 2024-01
+python -m budget_app summary --month 2024-01
+ls data
+```
+
+**출력/화면**
+
+```text
+$ python -m budget_app list
+ID        | 날짜       | 타입    | 카테고리 |  금액 | 메모 | 태그
+----------+------------+---------+----------+-------+------+-------
+TX-000001 | 2024-01-15 | expense | cafe     | 4,500 | 라떼 | coffee
+
+최신순 1건 표시 (--limit 20)
+
+$ python -m budget_app category list
+- food
+- transport
+- rent
+- salary
+- etc
+- cafe
+
+$ python -m budget_app budget show --month 2024-01
+2024-01 예산: 300,000원
+
+$ python -m budget_app summary --month 2024-01
+=== 2024-01 월별 요약 ===
+총 수입 :      0원
+총 지출 :  4,500원
+잔액    : -4,500원
+예산: 300,000원 (사용률 1.5%)
+
+지출 TOP 3
+1) cafe  4,500원  (100.0%)
+
+$ ls data
+app.log
+budgets.jsonl
+categories.jsonl
+recurring.jsonl
+transactions.jsonl
+```
+
+#### 저장 파일 내용
+
 **입력/요청**
 
 ```bash
 ls data
-head -n 2 data/transactions.jsonl data/categories.jsonl data/budgets.jsonl
+head -n 2 data/transactions.jsonl data/categories.jsonl data/budgets.jsonl data/recurring.jsonl
 ```
 
 **출력/화면**
@@ -420,6 +514,7 @@ $ ls data
 app.log
 budgets.jsonl
 categories.jsonl
+recurring.jsonl
 transactions.jsonl
 
 $ head -n 2 data/transactions.jsonl
@@ -433,6 +528,10 @@ $ head -n 2 data/categories.jsonl
 $ head -n 2 data/budgets.jsonl
 {"month": "2024-01", "amount": 500000}
 {"month": "2024-02", "amount": 400000}
+
+$ head -n 2 data/recurring.jsonl
+{"id": "RC-0001", "type": "income", "category": "salary", "amount": 3000000, "day": 25, "memo": "월급", "tags": [], "start": "2024-01", "end": null, "applied": ["2024-04"]}
+{"id": "RC-0002", "type": "expense", "category": "rent", "amount": 500000, "day": 31, "memo": "월세", "tags": ["fixed"], "start": "2024-03", "end": "2024-06", "applied": ["2024-04"]}
 ```
 
 ### 주요 요구/제약 사항 체크리스트
@@ -441,7 +540,8 @@ $ head -n 2 data/budgets.jsonl
 - [x] 입력 기본은 대화형(`add`, 이름 생략 시 `category add/remove`), 조회/입출력/삭제/수정은 옵션 인자
 - [x] 데이터 모델: `Transaction` dataclass (id, type, date, amount, category, memo, tags) + 2개 이상 클래스
 - [x] 입력 검증: 날짜 형식, 음수/0 금액, 허용되지 않은 type, 존재하지 않는 category
-- [x] 저장: **JSONL** 선택, 3개 파일 분리, 기본 `./data`, `--data-dir` 로 변경 가능
+- [x] 저장: **JSONL** 선택, 3개 파일(+ 보너스 반복 내역 1개) 분리, 기본 `./data`, `--data-dir` 로 변경 가능
+- [x] 재실행 후에도 거래/카테고리/예산 유지 → [재실행 후 데이터 유지 확인](#재실행-후-데이터-유지-확인)
 - [x] 초기 실행: 파일 자동 생성 + 안내 메시지, 카테고리가 비어 있으면 **기본 카테고리 자동 생성(안 A)**
 - [x] update/delete: 임시 파일에 전체 재작성 후 `os.replace` 로 **원자적 교체**
 - [x] 데코레이터: 예외 처리 / 실행 로그 / 실행 시간 측정 3종 구현·적용
@@ -451,12 +551,14 @@ $ head -n 2 data/budgets.jsonl
 
 ### 보너스 과제
 
-| 보너스 | 구현 |
+4개 모두 구현했습니다. 상세 설명·핵심 코드·실행 화면은 [8. 보너스 과제 상세](#8-보너스-과제-상세) 에 있습니다.
+
+| 보너스 | 구현 요약 |
 | --- | --- |
-| 백업 기능 | ✅ `backup` → `data/backups/YYYYMMDD-HHMMSS/` 에 3개 파일 복사 |
-| 반복 내역 기능 | ❌ 미구현 |
-| 출력 포맷 테이블 정렬 | ✅ `formatters.py` — 한글(2칸 폭)까지 고려한 열 정렬 |
-| 저장 원자성 강화 | ✅ `storage.atomic_write_lines` — 임시 파일 + fsync + `os.replace` |
+| 백업 기능 | ✅ `backup` → `data/backups/YYYYMMDD-HHMMSS/` 에 데이터 파일 4개 복사, 그대로 복사해 복구 |
+| 반복 내역 기능 | ✅ `recurring add/list/remove/apply` — 규칙 등록 후 특정 월 거래 자동 생성, 말일 보정·기간·중복 방지 |
+| 출력 포맷 테이블 정렬 | ✅ `formatters.py` — 한글(2칸 폭)까지 고려한 열 정렬, 금액 오른쪽 정렬 |
+| 저장 원자성 강화 | ✅ `storage.atomic_write_lines` — 임시 파일 + `fsync` + `os.replace`, 실패 시 원본 보존 |
 
 ### 학습 목표 (스스로 설명할 수 있어야 하는 것)
 1. 파일 기반 저장(JSONL/CSV)으로 CRUD/검색/요약/입출력 구현 → [5. 저장 파일](#5-저장-파일-위치형식)
@@ -496,6 +598,7 @@ python -m unittest discover -s tests -v
 | delete | `delete --id ID` | 옵션 |
 | import | `import --from FILE.csv` | 옵션 |
 | export | `export --out FILE.csv (--month YYYY-MM \| --from D --to D) [검색 조건]` | 옵션 |
+| recurring | `recurring add` / `recurring list` / `recurring remove --id RC-0001` / `recurring apply --month YYYY-MM` | add 는 대화형, 나머지는 옵션 |
 | backup | `backup` | - |
 
 ### update 규칙 (옵션 방식으로 고정)
@@ -504,15 +607,15 @@ python -m unittest discover -s tests -v
 - 바꾸려는 값도 add 와 같은 검증(날짜 형식, 양수 금액, 등록된 카테고리)을 거칩니다.
 
 ### 카테고리 삭제 규칙
-- 해당 카테고리를 쓰는 거래가 있으면 **삭제를 막고** 건수와 함께 `--replace` 사용을 안내합니다.
-- `category remove food --replace etc` → 거래들의 카테고리를 `etc` 로 바꾼 뒤(원자적 재작성) `food` 를 삭제합니다.
+- 해당 카테고리를 쓰는 거래나 반복 내역이 있으면 **삭제를 막고** 건수와 함께 `--replace` 사용을 안내합니다.
+- `category remove food --replace etc` → 거래와 반복 내역의 카테고리를 `etc` 로 바꾼 뒤(원자적 재작성) `food` 를 삭제합니다.
 
 ## 3. 주요 명령 예시
 
-기능별 명령과 실제 실행 화면은 [0. 과제 정리 → 최종 결과물](#최종-결과물) 에 모두 있습니다. 여기에는 보너스 기능만 적습니다.
+기능별 명령과 실제 실행 화면은 [0. 과제 정리 → 최종 결과물](#최종-결과물) 에 모두 있습니다. 보너스 기능의 상세 설명·코드·실행 화면은 [8. 보너스 과제 상세](#8-보너스-과제-상세) 에 있습니다.
 
 ```bash
-python -m budget_app backup          # data/backups/<타임스탬프>/ 에 3개 파일 복사
+python -m budget_app backup          # data/backups/<타임스탬프>/ 에 데이터 파일 4개 복사
 python -m budget_app --verbose list   # 실행 로그와 소요 시간을 화면에도 출력
 ```
 
@@ -532,20 +635,21 @@ python -m budget_app --verbose list   # 실행 로그와 소요 시간을 화면
 ## 5. 저장 파일 위치/형식
 
 - 기본 폴더: `./data` (실행 위치 기준). `--data-dir <경로>` 로 변경.
-- 포맷: **JSONL** (UTF-8, 한 줄 = JSON 객체 1개). 첫 실행 시 3개 파일을 자동 생성합니다.
+- 포맷: **JSONL** (UTF-8, 한 줄 = JSON 객체 1개). 첫 실행 시 4개 파일을 자동 생성합니다.
 
 | 파일 | 내용 | 한 줄 예시 |
 | --- | --- | --- |
 | `transactions.jsonl` | 거래 내역 | `{"id": "TX-000001", "type": "expense", "date": "2024-01-15", "amount": 15000, "category": "food", "memo": "점심", "tags": ["meal"]}` |
 | `categories.jsonl` | 카테고리 | `{"name": "food"}` |
 | `budgets.jsonl` | 월 예산 | `{"month": "2024-01", "amount": 500000}` |
+| `recurring.jsonl` | 반복 내역 규칙 (보너스) | `{"id": "RC-0001", "type": "income", "category": "salary", "amount": 3000000, "day": 25, "memo": "월급", "tags": [], "start": "2024-01", "end": null, "applied": ["2024-04"]}` |
 | `app.log` | 실행 로그 (데코레이터가 기록) | `2024-01-15 12:00:00 INFO start cmd_list` |
-| `backups/<타임스탬프>/` | `backup` 결과 | 위 3개 파일의 복사본 |
+| `backups/<타임스탬프>/` | `backup` 결과 | 위 4개 파일의 복사본 |
 
 - **Transaction 필드**: `id`(`TX-` + 6자리, 유일), `type`(`income`/`expense`), `date`(YYYY-MM-DD), `amount`(양의 정수), `category`(등록된 카테고리), `memo`(선택), `tags`(선택, 문자열 배열)
 - id 는 저장된 최대 번호 + 1 로 발급합니다.
 - 손상된 줄은 경고(`[경고] transactions.jsonl:7 줄이 손상되어 건너뜁니다.`)를 출력하고 건너뜁니다. 프로그램은 멈추지 않습니다.
-- **추가(add/import)** 는 파일 끝에 append, **수정/삭제/카테고리 대체/예산 설정** 은 임시 파일에 전체를 다시 쓴 뒤 `os.replace` 로 교체합니다. 쓰는 도중 오류가 나도 원본은 그대로 남습니다.
+- **추가(add/import)** 는 파일 끝에 append, **수정/삭제/카테고리 대체/예산 설정/반복 내역 갱신** 은 임시 파일에 전체를 다시 쓴 뒤 `os.replace` 로 교체합니다. 쓰는 도중 오류가 나도 원본은 그대로 남습니다.
 
 ## 6. import/export CSV 스키마
 
@@ -578,9 +682,9 @@ budget_app/
 ├── __main__.py    # python -m budget_app 진입점 (sys.exit(main()))
 ├── cli.py         # [CLI]    argparse, 대화형 입력, 명령 핸들러, 의존성 조립(App)
 ├── formatters.py  # [출력]   테이블/요약 문자열 생성 (한글 폭 정렬)
-├── services.py    # [서비스] 비즈니스 규칙: 카테고리 존재 확인, 사용 중 카테고리 처리, 요약 집계, CSV, 백업
+├── services.py    # [서비스] 비즈니스 규칙: 카테고리 확인, 사용 중 카테고리 처리, 요약 집계, CSV, 반복 내역, 백업
 ├── storage.py     # [저장소] JSONL 파일 I/O: 스트리밍 읽기, append, 원자적 재작성
-├── models.py      # [모델]   Transaction, Budget, TransactionFilter, MonthlySummary, ImportResult (dataclass)
+├── models.py      # [모델]   Transaction, Budget, RecurringRule, TransactionFilter, MonthlySummary 등 (dataclass)
 ├── validators.py  # [검증]   문자열 → 정규화된 값 (대화형/옵션/CSV 공통 규칙)
 ├── decorators.py  # [공통]   handle_errors, log_execution, measure_time
 └── errors.py      # [예외]   AppError(message, hint) 와 하위 예외(종료 코드 포함)
@@ -618,7 +722,7 @@ def stream(self) -> Iterator[dict[str, Any]]:
 | --- | --- | --- |
 | `@handle_errors` | `cli.main` | `AppError` → `[오류]/[힌트]` 출력 + 종료 코드, Ctrl+C → 130, 예상 못한 예외도 스택트레이스 없이 요약 (상세는 app.log) |
 | `@log_execution` | 모든 `cmd_*` 핸들러 | 명령 시작/성공/실패를 `app.log` 에 기록 |
-| `@measure_time` | `LedgerService.latest/search`, `ReportService.monthly_summary`, `CsvService.import_csv/export_csv` | 실행 시간(ms)을 로그로 기록 (`--verbose` 면 화면에도) |
+| `@measure_time` | `LedgerService.latest/search`, `ReportService.monthly_summary`, `CsvService.import_csv/export_csv`, `RecurringService.apply` | 실행 시간(ms)을 로그로 기록 (`--verbose` 면 화면에도) |
 
 이렇게 나누면 핸들러는 try/except 나 로그 코드 없이 "할 일"만 담습니다. 오류 출력 형식을 바꾸고 싶을 때도 데코레이터 한 곳만 고치면 됩니다.
 
@@ -637,9 +741,470 @@ def handle_errors(func: Callable[P, int]) -> Callable[P, int]: ...  # ParamSpec 
 - `TransactionRecord(TypedDict)` 로 JSONL 한 줄의 구조를 코드에 고정했습니다.
 - `ParamSpec` 을 써서 데코레이터를 씌워도 원래 함수의 인자 타입 정보가 사라지지 않습니다.
 
-## 8. 테스트
+## 8. 보너스 과제 상세
 
-`tests/test_budget_app.py` (unittest, 22개): 입력 검증, 첫 실행 초기화, 대화형 재입력, 최신순/limit, 검색 조건, 요약 + 예산 경고, 데이터 없는 달, update/delete 및 없는 id, 사용 중 카테고리 삭제, CSV 왕복(쉼표 포함 값), 잘못된 행 skip, 종료 코드/스택트레이스 미출력, 손상된 줄 건너뛰기, **재작성 중 오류 시 원본 보존**, 백업.
+| 보너스 | 배움 포인트 | 구현 위치 | 상태 |
+| --- | --- | --- | --- |
+| [8.1 백업 기능](#81-백업-기능) | 파일 처리 + 운영 안전장치(복구 가능성) | `services.BackupService` | ✅ |
+| [8.2 반복 내역 기능](#82-반복-내역-기능) | 규칙 기반 데이터 생성 + 예외 처리 | `models.RecurringRule`, `storage.RecurringStore`, `services.RecurringService` | ✅ |
+| [8.3 출력 포맷 테이블 정렬](#83-출력-포맷-테이블-정렬) | 콘솔 UX + 포맷터 분리 | `formatters.py` | ✅ |
+| [8.4 저장 원자성 강화](#84-저장-원자성-강화) | 파일 기반 트랜잭션/원자성 사고 | `storage.atomic_write_lines`, `rewrite_each` | ✅ |
+
+### 8.1 백업 기능
+
+**목표**: 실수로 지우거나 파일이 망가져도 되돌릴 수 있게, 실행 시점의 데이터 파일 전체를 복사해 둡니다.
+
+**동작 방식**
+
+- `backup` 을 실행하면 `data/backups/<YYYYMMDD-HHMMSS>/` 폴더를 만들고 데이터 파일 4개(`transactions`, `categories`, `budgets`, `recurring`)를 복사합니다.
+- 백업마다 폴더를 따로 두므로 백업끼리 덮어쓰지 않습니다. 같은 초에 두 번 실행하면 `-1`, `-2` 를 붙여 새 폴더를 만듭니다.
+- `shutil.copy2` 로 복사해 수정 시각 같은 메타데이터도 함께 보존합니다(언제 상태인지 확인 가능).
+- 복사 중 디스크/권한 오류는 `StorageError` 로 바꿔 `[오류]` + `[힌트]` 로 안내합니다. 원본 데이터는 건드리지 않습니다.
+- **복구**는 백업 폴더의 파일을 `data/` 로 다시 복사하면 됩니다. 형식이 같은 JSONL 이라 별도 변환이 필요 없습니다.
+
+**핵심 코드**
+
+```python
+# budget_app/services.py
+class BackupService:
+    """데이터 파일을 타임스탬프 폴더로 복사한다 (보너스: 백업)."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = data_dir
+
+    def backup(self) -> tuple[Path, list[str]]:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = self.data_dir / "backups" / stamp
+        suffix = 1
+        while target.exists():
+            target = self.data_dir / "backups" / f"{stamp}-{suffix}"
+            suffix += 1
+        copied: list[str] = []
+        try:
+            target.mkdir(parents=True)
+            for name in DATA_FILES:
+                src = self.data_dir / name
+                if src.exists():
+                    shutil.copy2(src, target / name)
+                    copied.append(name)
+        except OSError as e:
+            raise StorageError(f"백업에 실패했습니다: {e.strerror}", "디스크 용량과 쓰기 권한을 확인하세요.") from None
+        return target, copied
+```
+
+**입력/요청**
+
+```bash
+python -m budget_app backup                       # 백업 생성
+ls data/backups/<타임스탬프>                      # 백업 내용 확인
+python -m budget_app delete --id TX-000014        # (실수로 삭제했다고 가정)
+cp data/backups/<타임스탬프>/*.jsonl data/        # 백업으로 복구
+```
+
+**출력/화면**
+
+```text
+$ python -m budget_app backup
+[백업 완료] data/backups/20261230-163042 (transactions.jsonl, categories.jsonl, budgets.jsonl, recurring.jsonl)
+
+$ ls data/backups/20261230-163042
+budgets.jsonl
+categories.jsonl
+recurring.jsonl
+transactions.jsonl
+
+$ python -m budget_app delete --id TX-000014
+[삭제 완료] TX-000014 | 2024-04-30 | expense | rent | 500,000 | 월세 | fixed
+
+$ python -m budget_app list --limit 2
+ID        | 날짜       | 타입   | 카테고리 |      금액 | 메모     | 태그
+----------+------------+--------+----------+-----------+----------+-----
+TX-000013 | 2024-04-25 | income | salary   | 3,000,000 | 월급     |
+TX-000012 | 2024-03-25 | income | salary   | 3,000,000 | 3월 월급 |
+
+최신순 2건 표시 (--limit 2)
+
+$ cp data/backups/20261230-163042/*.jsonl data/
+
+$ python -m budget_app list --limit 2
+ID        | 날짜       | 타입    | 카테고리 |      금액 | 메모 | 태그
+----------+------------+---------+----------+-----------+------+------
+TX-000014 | 2024-04-30 | expense | rent     |   500,000 | 월세 | fixed
+TX-000013 | 2024-04-25 | income  | salary   | 3,000,000 | 월급 |
+
+최신순 2건 표시 (--limit 2)
+```
+
+삭제했던 `TX-000014` 가 복구 후 다시 나타납니다.
+
+### 8.2 반복 내역 기능
+
+**목표**: 월급·월세처럼 매달 반복되는 내역을 **규칙**으로 한 번 등록해 두고, 원하는 달에 거래를 자동으로 만듭니다.
+
+**데이터 모델** (`data/recurring.jsonl`, 한 줄 = 규칙 1개)
+
+| 필드 | 설명 |
+| --- | --- |
+| `id` | `RC-0001` 형식, 유일 |
+| `type`, `category`, `amount`, `memo`, `tags` | 생성될 거래의 값 (거래와 같은 검증) |
+| `day` | 매월 며칠(1~31) |
+| `start`, `end` | 적용 기간(YYYY-MM). `null` 이면 제한 없음 |
+| `applied` | 이미 거래를 생성한 달 목록 → **중복 생성 방지** |
+
+**생성 규칙과 예외 처리**
+
+| 상황 | 처리 |
+| --- | --- |
+| 그 달에 없는 날짜 (예: 31일 규칙의 4월, 2월) | 그 달의 **말일**로 맞춤 (`calendar.monthrange`) → 4/30, 2/29(윤년) |
+| 기간(`start`~`end`) 밖의 달 | 생성 대상에서 제외 |
+| 같은 달에 `apply` 를 다시 실행 | `applied` 에 기록된 달이면 `[건너뜀] 이미 적용` (중복 없음) |
+| 규칙의 카테고리가 삭제됨 | 거래를 만들지 않고 `[건너뜀] 등록되지 않은 카테고리` |
+| 규칙이 쓰는 카테고리를 `category remove` | 거래와 똑같이 **삭제를 막고**, `--replace` 시 규칙의 카테고리도 함께 변경 |
+| 등록 시 잘못된 값 (일 40, 시작 월 > 종료 월 등) | `[오류]` + `[힌트]` 후 재입력 |
+| 없는 규칙 id 삭제 | `[오류] 없는 반복 내역` (종료 코드 3) |
+
+`apply` 는 생성할 거래를 먼저 모두 만든 뒤 `transactions.jsonl` 에 한 번에 추가하고, 이어서 규칙의 `applied` 를 원자적으로 갱신합니다. **한계**: 두 단계는 각각 원자적이지만 두 단계 사이에 강제 종료되면 `applied` 가 기록되지 않아, 다음 `apply` 때 그 달 거래가 한 번 더 생길 수 있습니다. 이 경우 `search` 로 확인해 `delete` 하면 됩니다.
+
+**핵심 코드**
+
+```python
+# budget_app/models.py — RecurringRule.active_in
+    def active_in(self, month: str) -> bool:
+        return (self.start is None or self.start <= month) and (self.end is None or month <= self.end)
+
+# budget_app/models.py — RecurringRule.date_for
+    def date_for(self, month: str) -> str:
+        year, mon = (int(x) for x in month.split("-"))
+        last_day = calendar.monthrange(year, mon)[1]
+        return f"{month}-{min(self.day, last_day):02d}"
+
+# budget_app/services.py — RecurringService.apply
+    @measure_time
+    def apply(self, month: str) -> ApplyResult:
+        """month 에 해당하는 규칙으로 거래를 생성한다.
+
+        - 기간(start~end) 밖의 규칙은 대상이 아니다.
+        - 이미 그 달에 적용한 규칙은 건너뛴다(중복 생성 방지).
+        - 카테고리가 사라진 규칙은 사유와 함께 건너뛴다.
+        """
+        result = ApplyResult(month=month)
+        known = set(self.categories.list())
+        next_number = parse_tx_number(self.transactions.next_id())
+        applied_ids: set[str] = set()
+        for rule in self.store.iter_all():
+            if not rule.active_in(month):
+                continue
+            if month in rule.applied:
+                result.skipped.append(f"{rule.id}: 이미 {month} 에 적용되었습니다.")
+                continue
+            if rule.category not in known:
+                result.skipped.append(f"{rule.id}: 등록되지 않은 카테고리 '{rule.category}'")
+                continue
+            result.created.append(rule.to_transaction(format_tx_id(next_number), month))
+            applied_ids.add(rule.id)
+            next_number += 1
+        if result.created:
+            # 거래를 먼저 추가한 뒤 규칙에 적용 월을 기록한다. 두 단계는 각각 원자적이지만,
+            # 그 사이에 강제 종료되면 다음 apply 때 같은 달 거래가 한 번 더 생길 수 있다.
+            self.transactions.add_many(result.created)
+            self.store.rewrite_each(
+                lambda r: replace(r, applied=tuple(sorted({*r.applied, month}))) if r.id in applied_ids else r
+            )
+        return result
+```
+
+**입력/요청**
+
+```bash
+python -m budget_app recurring add                    # 타입 → 카테고리 → 금액 → 매월 며칠 → 메모 → 태그 → 시작 월 → 종료 월
+python -m budget_app recurring list
+python -m budget_app recurring apply --month 2024-04    # 해당 월 거래 자동 생성 (다시 실행해도 중복 없음)
+python -m budget_app recurring remove --id RC-0001
+```
+
+**출력/화면**
+
+```text
+$ python -m budget_app recurring add
+반복 내역을 입력하세요. (Ctrl+C 로 취소)
+타입(income/expense): income
+  등록된 카테고리: food, transport, rent, salary, etc
+카테고리: salary
+금액(양수): 3000000
+매월 며칠(1-31, 짧은 달은 말일): 25
+메모(선택): 월급
+태그(쉼표로 구분, 없으면 엔터): 
+시작 월(YYYY-MM, 없으면 엔터): 2024-01
+종료 월(YYYY-MM, 없으면 엔터): 
+[저장 완료] id=RC-0001 (매월 25일 income salary 3,000,000원)
+
+$ python -m budget_app recurring add
+반복 내역을 입력하세요. (Ctrl+C 로 취소)
+타입(income/expense): expense
+  등록된 카테고리: food, transport, rent, salary, etc
+카테고리: rent
+금액(양수): 500000
+매월 며칠(1-31, 짧은 달은 말일): 40
+[오류] 날짜(일)는 1~31 사이여야 합니다: 40
+[힌트] 말일로 하려면 31 을 입력하세요(짧은 달은 자동으로 말일).
+매월 며칠(1-31, 짧은 달은 말일): 31
+메모(선택): 월세
+태그(쉼표로 구분, 없으면 엔터): fixed
+시작 월(YYYY-MM, 없으면 엔터): 2024-03
+종료 월(YYYY-MM, 없으면 엔터): 2024-01
+[오류] 기간이 올바르지 않습니다: 2024-03 > 2024-01
+[힌트] 시작 월이 종료 월보다 이전이어야 합니다.
+종료 월(YYYY-MM, 없으면 엔터): 2024-06
+[저장 완료] id=RC-0002 (매월 31일 expense rent 500,000원)
+
+$ python -m budget_app recurring list
+ID      | 타입    | 카테고리 |      금액 | 매월 | 기간              | 메모 | 적용된 달
+--------+---------+----------+-----------+------+-------------------+------+----------
+RC-0001 | income  | salary   | 3,000,000 | 25일 | 2024-01 ~ 계속    | 월급 | -
+RC-0002 | expense | rent     |   500,000 | 31일 | 2024-03 ~ 2024-06 | 월세 | -
+
+$ python -m budget_app recurring apply --month 2024-04
+ID        | 날짜       | 타입    | 카테고리 |      금액 | 메모 | 태그
+----------+------------+---------+----------+-----------+------+------
+TX-000013 | 2024-04-25 | income  | salary   | 3,000,000 | 월급 |
+TX-000014 | 2024-04-30 | expense | rent     |   500,000 | 월세 | fixed
+[완료] 2024-04 반복 내역 적용: created=2, skipped=0
+
+$ python -m budget_app recurring apply --month 2024-04
+  [건너뜀] RC-0001: 이미 2024-04 에 적용되었습니다.
+  [건너뜀] RC-0002: 이미 2024-04 에 적용되었습니다.
+[완료] 2024-04 반복 내역 적용: created=0, skipped=2
+
+$ python -m budget_app recurring list
+ID      | 타입    | 카테고리 |      금액 | 매월 | 기간              | 메모 | 적용된 달
+--------+---------+----------+-----------+------+-------------------+------+----------
+RC-0001 | income  | salary   | 3,000,000 | 25일 | 2024-01 ~ 계속    | 월급 | 2024-04
+RC-0002 | expense | rent     |   500,000 | 31일 | 2024-03 ~ 2024-06 | 월세 | 2024-04
+
+$ python -m budget_app search --from 2024-04-01 --to 2024-04-30
+ID        | 날짜       | 타입    | 카테고리 |      금액 | 메모 | 태그
+----------+------------+---------+----------+-----------+------+------
+TX-000014 | 2024-04-30 | expense | rent     |   500,000 | 월세 | fixed
+TX-000013 | 2024-04-25 | income  | salary   | 3,000,000 | 월급 |
+
+검색 결과 2건 (최신순)
+
+$ python -m budget_app recurring remove --id RC-0099
+[오류] 없는 반복 내역입니다: id=RC-0099
+[힌트] recurring list 로 id 를 확인하세요.
+$ echo $?
+3
+```
+
+31일 규칙인 월세가 4월에는 `2024-04-30` 으로 생성되고, 두 번째 `apply` 는 아무것도 만들지 않습니다.
+
+### 8.3 출력 포맷 테이블 정렬
+
+**문제**: `str.ljust()` 나 `f"{s:<10}"` 은 **글자 수**로 폭을 맞춥니다. 그런데 터미널에서 한글은 한 글자가 **두 칸**을 차지해서, 한글이 섞이면 열이 어긋납니다.
+
+**해결**: 외부 라이브러리 없이 표준 라이브러리 `unicodedata.east_asian_width()` 로 문자마다 화면 폭(전각 `W`/`F` = 2칸, 나머지 1칸)을 계산하고, 그 폭으로 공백을 채웁니다.
+
+- `display_width()`: 문자열의 화면 폭 계산
+- `pad()`: 화면 폭 기준 왼쪽/오른쪽 정렬 (금액은 오른쪽 정렬)
+- `truncate()`: 긴 메모를 화면 폭 기준으로 자르고 `…` 표시
+- `format_table()`: 열마다 최대 폭을 구해 헤더/구분선/행을 맞춤
+
+**포맷터 분리**: 출력 문자열 만들기는 `formatters.py` 에만 있습니다. 서비스는 `Transaction`/`MonthlySummary` 같은 데이터만 돌려주고, CLI 가 포맷터로 문자열을 만들어 출력합니다. 그래서 표 모양을 바꿔도 비즈니스 로직은 바뀌지 않고, 포맷터만 따로 테스트할 수 있습니다.
+
+**핵심 코드**
+
+```python
+# budget_app/formatters.py
+def display_width(text: str) -> int:
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+
+# budget_app/formatters.py
+def pad(text: str, width: int, align: str = "<") -> str:
+    gap = max(width - display_width(text), 0)
+    return " " * gap + text if align == ">" else text + " " * gap
+
+# budget_app/formatters.py
+def format_table(headers: Sequence[str], rows: Sequence[Sequence[str]], aligns: str = "") -> str:
+    aligns = aligns.ljust(len(headers), "<")
+    widths = [display_width(h) for h in headers]
+    for row in rows:
+        for i, cell in enumerate(row):
+            widths[i] = max(widths[i], display_width(cell))
+
+    def line(cells: Sequence[str]) -> str:
+        return " | ".join(pad(c, widths[i], aligns[i]) for i, c in enumerate(cells)).rstrip()
+
+    sep = "-+-".join("-" * w for w in widths)
+    return "\n".join([line(headers), sep, *(line(r) for r in rows)])
+```
+
+**비교 — 입력/요청** (`examples/align_demo.py`, 실행: `python -m examples.align_demo`)
+
+```python
+"""README 8장 보너스 과제 시연용 스크립트. 프로젝트 루트에서 실행: python -m examples.align_demo"""
+
+from budget_app.formatters import format_table
+
+headers = ("ID", "카테고리", "메모")
+rows = [("TX-000001", "food", "점심 김밥"), ("TX-000005", "food", "저녁 김치찌개"), ("TX-000006", "cafe", "latte")]
+
+print("[1] str.ljust 로 맞춘 경우 (글자 수 기준)")
+widths = [max(len(r[i]) for r in (headers, *rows)) for i in range(len(headers))]
+for r in (headers, *rows):
+    print(" | ".join(c.ljust(widths[i]) for i, c in enumerate(r)))
+
+print()
+print("[2] formatters.format_table 로 맞춘 경우 (화면 폭 기준)")
+print(format_table(headers, rows))
+```
+
+**비교 — 출력/화면**
+
+```text
+$ python -m examples.align_demo
+[1] str.ljust 로 맞춘 경우 (글자 수 기준)
+ID        | 카테고리 | 메모     
+TX-000001 | food | 점심 김밥  
+TX-000005 | food | 저녁 김치찌개
+TX-000006 | cafe | latte  
+
+[2] formatters.format_table 로 맞춘 경우 (화면 폭 기준)
+ID        | 카테고리 | 메모
+----------+----------+--------------
+TX-000001 | food     | 점심 김밥
+TX-000005 | food     | 저녁 김치찌개
+TX-000006 | cafe     | latte
+
+$ python -m budget_app list --limit 4
+ID        | 날짜       | 타입    | 카테고리 |      금액 | 메모       | 태그
+----------+------------+---------+----------+-----------+------------+-----------
+TX-000014 | 2024-04-30 | expense | rent     |   500,000 | 월세       | fixed
+TX-000013 | 2024-04-25 | income  | salary   | 3,000,000 | 월급       |
+TX-000012 | 2024-03-25 | income  | salary   | 3,000,000 | 3월 월급   |
+TX-000011 | 2024-03-05 | expense | food     |    32,000 | 마트, 과일 | mart,fruit
+
+최신순 4건 표시 (--limit 4)
+```
+
+> GitHub 웹 화면은 글꼴에 따라 한글 폭이 정확히 2칸이 아닐 수 있어 약간 어긋나 보일 수 있습니다. 터미널에서 실행하면 정확히 맞습니다.
+
+### 8.4 저장 원자성 강화
+
+**문제**: 파일을 `open(..., "w")` 로 열어 바로 다시 쓰면, 쓰는 도중 오류·강제 종료·전원 차단이 나는 순간 **원본은 이미 비워졌고 새 내용은 반만 쓰인** 상태가 됩니다. 가계부 데이터가 통째로 사라질 수 있습니다.
+
+**해결**: 수정/삭제처럼 파일을 다시 써야 하는 작업은 모두 아래 순서를 따릅니다.
+
+1. **같은 폴더**에 임시 파일 생성 (`tempfile.mkstemp`) — 같은 파일 시스템이어야 교체가 원자적입니다.
+2. 새 내용을 임시 파일에 모두 씀 — 원본을 스트리밍으로 읽으면서 바로 씁니다(전체를 메모리에 올리지 않음).
+3. `flush()` + `os.fsync()` — 운영체제 버퍼가 아니라 실제 디스크까지 내려가게 합니다.
+4. `os.replace(임시, 원본)` — 이름 바꾸기 한 번으로 교체. 다른 프로그램은 **옛 파일 전체 아니면 새 파일 전체**만 보게 됩니다(중간 상태 없음).
+5. 도중에 예외가 나면 임시 파일만 지우고 다시 던집니다 → **원본은 그대로**.
+
+**적용 범위**
+
+| 작업 | 방식 |
+| --- | --- |
+| `update`, `delete`, `category remove --replace`, `budget set`, `recurring remove/apply` | 임시 파일 + `os.replace` (원자적 교체) |
+| `export` (CSV 생성) | 임시 파일 + `os.replace` (중간에 실패해도 반쯤 쓰인 CSV 가 남지 않음) |
+| `add`, `import`, `category add`, `recurring add` | 파일 끝에 append 후 `flush` + `fsync` (기존 줄은 건드리지 않음) |
+
+**핵심 코드**
+
+```python
+# budget_app/storage.py
+def atomic_write_lines(path: Path, lines: Iterable[str]) -> None:
+    """lines 를 임시 파일에 모두 쓴 뒤 os.replace 로 path 를 원자적으로 교체한다.
+
+    쓰는 도중 예외/강제 종료가 나도 원본 파일은 그대로 남는다.
+    lines 가 '같은 파일을 읽는 제너레이터'여도 안전하다(원본은 교체 전까지 그대로).
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as tmp:
+            for line in lines:
+                tmp.write(line)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+# budget_app/storage.py — TransactionRepository.rewrite_each
+    def rewrite_each(self, transform: Callable[[Transaction], Transaction | None]) -> None:
+        """모든 거래에 transform 을 적용해 파일을 원자적으로 재작성한다.
+
+        transform 이 None 을 반환하면 그 거래는 삭제된다.
+        """
+
+        def records() -> Iterator[dict[str, Any]]:
+            for tx in self.iter_all():
+                result = transform(tx)
+                if result is not None:
+                    yield result.to_record()
+
+        self.file.rewrite(records())
+```
+
+**검증 — 입력/요청** (`examples/atomic_demo.py`: 거래 파일을 다시 쓰는 도중 강제로 오류를 냄, 실행: `python -m examples.atomic_demo`)
+
+```python
+"""README 8장 보너스 과제 시연용 스크립트. 프로젝트 루트에서 실행: python -m examples.atomic_demo"""
+
+from pathlib import Path
+
+from budget_app.storage import TransactionRepository
+
+data = Path("data")
+repo = TransactionRepository(data)
+before = (data / "transactions.jsonl").read_text(encoding="utf-8")
+print("재작성 전 거래 수:", sum(1 for _ in repo.iter_all()))
+
+
+def crash_midway(tx):
+    if tx.id == "TX-000005":  # 다섯 번째 거래를 쓰는 도중 강제로 오류를 낸다
+        raise RuntimeError("쓰기 도중 오류 발생(강제)")
+    return tx
+
+
+try:
+    repo.rewrite_each(crash_midway)
+except RuntimeError as e:
+    print("재작성 실패:", e)
+
+after = (data / "transactions.jsonl").read_text(encoding="utf-8")
+print("원본 파일이 그대로인가?", before == after)
+print("남은 임시 파일:", [p.name for p in data.glob(".*.tmp")])
+print("재작성 후 거래 수:", sum(1 for _ in repo.iter_all()))
+```
+
+**검증 — 출력/화면**
+
+```text
+$ python -m examples.atomic_demo
+재작성 전 거래 수: 13
+재작성 실패: 쓰기 도중 오류 발생(강제)
+원본 파일이 그대로인가? True
+남은 임시 파일: []
+재작성 후 거래 수: 13
+```
+
+같은 내용을 자동 테스트 `RepositoryTest.test_failed_rewrite_keeps_original_file` 로도 확인합니다.
+
+## 9. 테스트
+
+`tests/test_budget_app.py` (unittest, 26개)
+
+| 분류 | 확인 내용 |
+| --- | --- |
+| 입력 검증 | 날짜/월/금액/타입/태그 파싱과 잘못된 값 |
+| 기본 기능 | 첫 실행 초기화(파일 생성·기본 카테고리), 대화형 재입력, 최신순/limit, 검색 조건, 요약 + 예산 경고, 데이터 없는 달 |
+| 수정/삭제 | update/delete 와 없는 id, 사용 중 카테고리 삭제 차단과 `--replace` |
+| CSV | export → import 왕복(쉼표 포함 값), 잘못된 행 skip, 기간 조건 필수 |
+| 오류 처리 | 종료 코드, 스택트레이스 미출력, `--help` 종료 코드 0 |
+| 재실행 후 유지 | `PersistenceTest`: **별도 python 프로세스**로 저장 → 다시 실행해 거래/카테고리/예산 확인 |
+| 보너스 | 백업, 반복 내역(검증·말일 보정·중복 방지·기간·카테고리 보호), 손상된 줄 건너뛰기, **재작성 중 오류 시 원본 보존** |
 
 ```bash
 python -m unittest discover -s tests -v

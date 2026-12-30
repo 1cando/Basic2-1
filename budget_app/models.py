@@ -5,12 +5,14 @@
 
 from __future__ import annotations
 
+import calendar
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict
 
 TxType = Literal["income", "expense"]
 TX_TYPES: tuple[str, ...] = ("income", "expense")
 ID_PREFIX = "TX-"
+RULE_PREFIX = "RC-"
 
 
 class TransactionRecord(TypedDict):
@@ -85,6 +87,99 @@ class Transaction:
             memo=str(data.get("memo") or ""),
             tags=tuple(str(t) for t in (data.get("tags") or [])),
         )
+
+
+def format_rule_id(number: int) -> str:
+    return f"{RULE_PREFIX}{number:04d}"
+
+
+def parse_rule_number(rule_id: str) -> int:
+    """'RC-0003' -> 3. 형식이 다르면 0."""
+    if rule_id.startswith(RULE_PREFIX) and rule_id[len(RULE_PREFIX):].isdigit():
+        return int(rule_id[len(RULE_PREFIX):])
+    return 0
+
+
+@dataclass(frozen=True)
+class RecurringRule:
+    """반복 내역 규칙 (예: 매월 25일 월급, 매월 5일 월세).
+
+    applied 에는 이미 거래를 생성한 달(YYYY-MM)을 기록해 같은 달에 두 번 생성하지 않는다.
+    """
+
+    id: str
+    type: TxType
+    category: str
+    amount: int
+    day: int  # 1~31. 그 달에 없는 날짜(예: 2월 31일)는 말일로 맞춘다.
+    memo: str = ""
+    tags: tuple[str, ...] = ()
+    start: str | None = None  # YYYY-MM, None 이면 제한 없음
+    end: str | None = None  # YYYY-MM, None 이면 제한 없음
+    applied: tuple[str, ...] = ()
+
+    def active_in(self, month: str) -> bool:
+        return (self.start is None or self.start <= month) and (self.end is None or month <= self.end)
+
+    def date_for(self, month: str) -> str:
+        year, mon = (int(x) for x in month.split("-"))
+        last_day = calendar.monthrange(year, mon)[1]
+        return f"{month}-{min(self.day, last_day):02d}"
+
+    def to_transaction(self, tx_id: str, month: str) -> Transaction:
+        return Transaction(
+            id=tx_id,
+            type=self.type,
+            date=self.date_for(month),
+            amount=self.amount,
+            category=self.category,
+            memo=self.memo,
+            tags=self.tags,
+        )
+
+    def to_record(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "type": self.type,
+            "category": self.category,
+            "amount": self.amount,
+            "day": self.day,
+            "memo": self.memo,
+            "tags": list(self.tags),
+            "start": self.start,
+            "end": self.end,
+            "applied": list(self.applied),
+        }
+
+    @classmethod
+    def from_record(cls, data: dict[str, Any]) -> "RecurringRule":
+        tx_type = str(data["type"])
+        if tx_type not in TX_TYPES:
+            raise ValueError(f"unknown type: {tx_type}")
+        amount, day = int(data["amount"]), int(data["day"])
+        if amount <= 0 or not 1 <= day <= 31:
+            raise ValueError("invalid amount/day")
+        return cls(
+            id=str(data["id"]),
+            type=tx_type,  # type: ignore[arg-type]
+            category=str(data["category"]),
+            amount=amount,
+            day=day,
+            memo=str(data.get("memo") or ""),
+            tags=tuple(str(t) for t in (data.get("tags") or [])),
+            start=data.get("start") or None,
+            end=data.get("end") or None,
+            applied=tuple(str(m) for m in (data.get("applied") or [])),
+        )
+
+
+@dataclass
+class ApplyResult:
+    """반복 내역 적용 결과."""
+
+    month: str
+    created: list[Transaction] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

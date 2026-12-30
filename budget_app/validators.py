@@ -85,6 +85,22 @@ def parse_category_name(value: str) -> str:
     return name
 
 
+def parse_day(value: str | int) -> int:
+    raw = str(value).strip().removesuffix("일")
+    try:
+        day = int(raw)
+    except ValueError:
+        raise ValidationError(f"날짜(일)는 정수여야 합니다: '{value}'", "1~31 사이 숫자를 입력하세요. 예: 25") from None
+    if not 1 <= day <= 31:
+        raise ValidationError(f"날짜(일)는 1~31 사이여야 합니다: {day}", "말일로 하려면 31 을 입력하세요(짧은 달은 자동으로 말일).")
+    return day
+
+
+def check_month_range(start: str | None, end: str | None) -> None:
+    if start and end and start > end:
+        raise ValidationError(f"기간이 올바르지 않습니다: {start} > {end}", "시작 월이 종료 월보다 이전이어야 합니다.")
+
+
 def parse_memo(value: str) -> str:
     return value.strip()
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Sequence
 
-from .models import MonthlySummary, Transaction
+from .models import MonthlySummary, RecurringRule, Transaction
 
 
 def display_width(text: str) -> int:
@@ -58,6 +58,16 @@ def format_transactions(txs: Sequence[Transaction]) -> str:
         for tx in txs
     ]
     return format_table(headers, rows, aligns="<<<<><<")
+
+
+def format_recurring_rules(rules: Sequence[RecurringRule]) -> str:
+    headers = ("ID", "타입", "카테고리", "금액", "매월", "기간", "메모", "적용된 달")
+    rows = []
+    for r in rules:
+        period = f"{r.start or '처음'} ~ {r.end or '계속'}"
+        applied = ", ".join(r.applied[-3:]) + (" …" if len(r.applied) > 3 else "")
+        rows.append((r.id, r.type, r.category, f"{r.amount:,}", f"{r.day}일", period, truncate(r.memo, 16), applied or "-"))
+    return format_table(headers, rows, aligns="<<<>><<<")
 
 
 def format_transaction_detail(tx: Transaction) -> str:

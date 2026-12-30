@@ -16,7 +16,13 @@ from typing import NoReturn, TypeVar
 from . import __version__
 from .decorators import EXIT_OK, handle_errors, log_execution, logger, print_error
 from .errors import AppError, ValidationError
-from .formatters import format_summary, format_transaction_detail, format_transactions, won
+from .formatters import (
+    format_recurring_rules,
+    format_summary,
+    format_transaction_detail,
+    format_transactions,
+    won,
+)
 from .models import TransactionFilter
 from .services import (
     BackupService,
@@ -24,14 +30,17 @@ from .services import (
     CategoryService,
     CsvService,
     LedgerService,
+    RecurringService,
     ReportService,
 )
-from .storage import BudgetStore, CategoryStore, TransactionRepository
+from .storage import BudgetStore, CategoryStore, RecurringStore, TransactionRepository
 from .validators import (
     check_date_range,
+    check_month_range,
     parse_amount,
     parse_category_name,
     parse_date,
+    parse_day,
     parse_memo,
     parse_month,
     parse_tags,
@@ -55,6 +64,7 @@ class App:
     budgets: BudgetService
     reports: ReportService
     csv: CsvService
+    recurring: RecurringService
     backups: BackupService
 
     @classmethod
@@ -62,14 +72,15 @@ class App:
         tx_repo = TransactionRepository(data_dir)
         cat_store = CategoryStore(data_dir)
         budget_store = BudgetStore(data_dir)
+        recurring_store = RecurringStore(data_dir)
 
-        created = [s.ensure() for s in (tx_repo, cat_store, budget_store)]
+        created = [s.ensure() for s in (tx_repo, cat_store, budget_store, recurring_store)]
         if all(created):
             print(f"[초기화] 저장 폴더를 만들었습니다: {data_dir}")
         if cat_store.ensure_defaults():
             print(f"[초기화] 기본 카테고리를 생성했습니다: {', '.join(cat_store.names())}")
 
-        categories = CategoryService(cat_store, tx_repo)
+        categories = CategoryService(cat_store, tx_repo, recurring_store)
         ledger = LedgerService(tx_repo, categories)
         budgets = BudgetService(budget_store)
         return cls(
@@ -79,6 +90,7 @@ class App:
             budgets=budgets,
             reports=ReportService(tx_repo, budgets),
             csv=CsvService(tx_repo, ledger, categories),
+            recurring=RecurringService(recurring_store, tx_repo, categories),
             backups=BackupService(data_dir),
         )
 
@@ -212,9 +224,11 @@ def cmd_category(args: argparse.Namespace, app: App) -> int:
         print(f"[저장 완료] category={name}")
     else:  # remove
         name = parse_category_name(args.name) if args.name else ask_until_valid("삭제할 카테고리명: ", parse_category_name)
-        moved = app.categories.remove(name, args.replace)
-        if moved:
-            print(f"[이동 완료] {moved}건의 거래를 '{name}' → '{args.replace}' 로 변경했습니다.")
+        moved_tx, moved_rules = app.categories.remove(name, args.replace)
+        if moved_tx:
+            print(f"[이동 완료] {moved_tx}건의 거래를 '{name}' → '{args.replace}' 로 변경했습니다.")
+        if moved_rules:
+            print(f"[이동 완료] {moved_rules}건의 반복 내역을 '{name}' → '{args.replace}' 로 변경했습니다.")
         print(f"[삭제 완료] category={name}")
     return EXIT_OK
 
@@ -269,6 +283,50 @@ def cmd_export(args: argparse.Namespace, app: App) -> int:
     out = Path(args.out)
     count = app.csv.export_csv(out, _filter_from_args(args))
     print(f"[완료] {out} ({count} records)")
+    return EXIT_OK
+
+
+@log_execution
+def cmd_recurring(args: argparse.Namespace, app: App) -> int:
+    if args.action == "add":
+        print("반복 내역을 입력하세요. (Ctrl+C 로 취소)")
+        tx_type = ask_until_valid("타입(income/expense): ", parse_type)
+        print(f"  등록된 카테고리: {', '.join(app.categories.list())}")
+        category = ask_until_valid(
+            "카테고리: ", lambda raw: app.categories.require(parse_category_name(raw))
+        )
+        amount = ask_until_valid("금액(양수): ", parse_amount)
+        day = ask_until_valid("매월 며칠(1-31, 짧은 달은 말일): ", parse_day)
+        memo = parse_memo(ask("메모(선택): "))
+        tags = parse_tags(ask("태그(쉼표로 구분, 없으면 엔터): "))
+        start = ask_until_valid("시작 월(YYYY-MM, 없으면 엔터): ", optional(parse_month, None))
+
+        def parse_end(raw: str) -> str | None:
+            end = optional(parse_month, None)(raw)
+            check_month_range(start, end)
+            return end
+
+        end = ask_until_valid("종료 월(YYYY-MM, 없으면 엔터): ", parse_end)
+        rule = app.recurring.add(tx_type, category, amount, day, memo, tags, start, end)
+        print(f"[저장 완료] id={rule.id} (매월 {rule.day}일 {rule.type} {rule.category} {won(rule.amount)})")
+    elif args.action == "list":
+        rules = app.recurring.list()
+        if not rules:
+            print("[데이터 없음] 등록된 반복 내역이 없습니다. 'recurring add' 로 등록하세요.")
+        else:
+            print(format_recurring_rules(rules))
+    elif args.action == "remove":
+        rule = app.recurring.remove(args.id)
+        print(f"[삭제 완료] id={rule.id} (매월 {rule.day}일 {rule.category} {won(rule.amount)})")
+    else:  # apply
+        result = app.recurring.apply(args.month)
+        if result.created:
+            print(format_transactions(result.created))
+        for reason in result.skipped:
+            print(f"  [건너뜀] {reason}")
+        print(f"[완료] {result.month} 반복 내역 적용: created={len(result.created)}, skipped={len(result.skipped)}")
+        if not result.created and not result.skipped:
+            print(f"[힌트] {result.month} 에 해당하는 반복 내역이 없습니다. 'recurring list' 로 기간을 확인하세요.")
     return EXIT_OK
 
 
@@ -396,6 +454,18 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("export", cmd_export, "CSV 내보내기 (--month 또는 --from/--to 필수)")
     p.add_argument("--out", required=True, metavar="CSV", help="저장할 CSV 경로")
     _add_filter_options(p, with_month=True)
+
+    p = command("recurring", cmd_recurring, "반복 내역 관리/자동 생성 (add/list/remove/apply)")
+    rsub = p.add_subparsers(dest="action", metavar="<action>", required=True, parser_class=KoreanArgumentParser)
+    rsub.add_parser("add", parents=[common], help="반복 내역 등록 (대화형)", description="반복 내역 등록 (대화형)")
+    rsub.add_parser("list", parents=[common], help="반복 내역 목록", description="반복 내역 목록")
+    rp = rsub.add_parser("remove", parents=[common], help="반복 내역 삭제", description="반복 내역 삭제")
+    rp.add_argument("--id", required=True, help="삭제할 반복 내역 id (예: RC-0001)")
+    rp = rsub.add_parser(
+        "apply", parents=[common], help="지정한 월의 거래 자동 생성 (같은 달 중복 생성 안 함)",
+        description="지정한 월의 거래 자동 생성",
+    )
+    rp.add_argument("--month", required=True, type=_arg(parse_month), help="생성할 월 (YYYY-MM)")
 
     command("backup", cmd_backup, "데이터 파일 백업 (data/backups/<타임스탬프>/)")
     return parser
