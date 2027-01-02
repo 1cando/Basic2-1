@@ -391,36 +391,107 @@ $ echo $?
 
 ### 3.9 가져오기/내보내기 (`import` / `export`)
 
-export 는 `--month` 또는 `--from/--to` 기간 조건이 **필수**입니다. import 는 행마다 검증해 올바른 행만 등록하고, 나머지는 사유와 함께 건너뜁니다.
+CSV 파일의 거래를 가계부로 가져오거나(`import`), 가계부의 거래를 CSV 파일로 내보냅니다(`export`). CSV 형식 규칙은 [5. import/export CSV 스키마](#5-importexport-csv-스키마)에 있습니다.
+
+| 명령 | 방향 | 필수 옵션 | 선택 옵션 |
+| --- | --- | --- | --- |
+| `import --from <CSV 경로>` | CSV 파일 → 가계부 | `--from` | 없음 |
+| `export --out <CSV 경로>` | 가계부 → CSV 파일 | `--out`, 그리고 `--month` 또는 `--from/--to` | `--category`, `--type`, `--q`, `--tag` |
+
+> `<CSV 경로>` 는 실제 파일 경로로 바꿔 입력합니다(예: `my.csv`). 꺾쇠 `< >` 를 그대로 입력하면 셸이 파일 입력 기호로 해석해 `no such file or directory` 오류가 납니다.
+
+3.9.1, 3.9.2, 3.9.4 는 **빈 폴더에서 처음부터 따라 한 화면**이고, 3.9.2 의 두 번째 예시와 3.9.3 은 3.1~3.8 데이터에 이어서 실행한 화면입니다.
+
+#### 3.9.1 CSV 파일 만들기
+
+텍스트 편집기로 만들어 UTF-8 로 저장해도 되고, 터미널에서 `cat` 과 heredoc(`<<`)으로 바로 만들 수도 있습니다. 아래 명령을 Basic2-1 폴더에서 그대로 붙여 넣으면 `my.csv` 가 생깁니다.
 
 **입력/요청**
 
 ```bash
-python -m budget_app export --out export.csv --month 2024-01
-python -m budget_app export --out q1.csv --from 2024-01-01 --to 2024-03-31 --type expense   # 검색 조건도 사용 가능
-python -m budget_app import --from import.csv
+cat > my.csv << 'EOF'
+date,type,category,amount,memo,tags
+2024-01-15,expense,food,15000,점심,"meal,lunch"
+2024-01-25,income,salary,3000000,월급,
+EOF
+cat my.csv          # 만들어진 파일 확인
 ```
 
 **출력/화면**
 
 ```text
-$ python -m budget_app export --out export.csv --month 2024-01
-[완료] export.csv (5 records)
-
-$ cat export.csv
+$ cat > my.csv << 'EOF'
 date,type,category,amount,memo,tags
-2024-01-05,expense,rent,150000,1월 월세,fixed
-2024-01-12,expense,transport,25000,택시,late
-2024-01-14,income,salary,3000000,1월 월급,
-2024-01-15,expense,food,15000,점심 김밥,"meal,lunch"
-2024-01-20,expense,food,30000,저녁 김치찌개,meal
+2024-01-15,expense,food,15000,점심,"meal,lunch"
+2024-01-25,income,salary,3000000,월급,
+EOF
 
-$ python -m budget_app export --out all.csv
-[오류] export 에는 기간 조건이 필요합니다.
-[힌트] --month YYYY-MM 또는 --from YYYY-MM-DD --to YYYY-MM-DD 를 지정하세요.
-$ echo $?
-1
+$ cat my.csv
+date,type,category,amount,memo,tags
+2024-01-15,expense,food,15000,점심,"meal,lunch"
+2024-01-25,income,salary,3000000,월급,
+```
 
+- `cat > my.csv`: 입력받은 내용을 `my.csv` 에 씁니다. 같은 이름의 파일이 있으면 덮어씁니다.
+- `<< 'EOF'`: 다음 줄부터 `EOF` 만 있는 줄까지를 입력으로 넘깁니다. `'EOF'` 처럼 따옴표로 감싸면 `"` 나 `$` 를 셸이 해석하지 않고 글자 그대로 씁니다.
+- 마지막 `EOF` 는 줄 맨 앞에 혼자 있어야 합니다(앞에 공백이 있으면 끝으로 인식하지 않음).
+- 문서에서 복사할 때 코드 블록 표시(```` ```csv ````)가 딸려 오지 않게 주의합니다. 첫 줄이 헤더가 아니면 `CSV 헤더에 필수 컬럼이 없습니다` 오류가 납니다.
+- macOS 터미널은 기본이 UTF-8 이라 한글도 UTF-8 로 저장됩니다. 엑셀에서 만들 때는 **"CSV UTF-8(쉼표로 분리)"** 형식으로 저장합니다(일반 "CSV" 는 CP949 라 읽을 수 없음).
+
+#### 3.9.2 import 하기 (CSV → 가계부)
+
+`--from` 뒤에 CSV 파일 경로를 넣습니다. 경로는 명령을 실행하는 폴더(Basic2-1) 기준입니다.
+
+| 파일 위치 | 명령 |
+| --- | --- |
+| Basic2-1 폴더 안 | `python -m budget_app import --from my.csv` |
+| 바탕화면 | `python -m budget_app import --from ~/Desktop/my.csv` |
+| 다운로드 폴더 | `python -m budget_app import --from ~/Downloads/my.csv` |
+
+`--from ` 까지 입력한 뒤 Finder 에서 파일을 터미널 창으로 끌어다 놓으면 전체 경로가 자동으로 입력됩니다.
+
+**① 정상 파일 가져오기** (3.9.1 에서 만든 `my.csv`)
+
+**입력/요청**
+
+```bash
+python -m budget_app import --from my.csv
+python -m budget_app list          # 가져온 거래 확인
+```
+
+**출력/화면**
+
+```text
+$ python -m budget_app import --from my.csv
+[초기화] 저장 폴더를 만들었습니다: data
+[초기화] 기본 카테고리를 생성했습니다: food, transport, rent, salary, etc
+[완료] imported=2, skipped=0
+
+$ python -m budget_app list
+ID        | 날짜       | 타입    | 카테고리 |      금액 | 메모 | 태그
+----------+------------+---------+----------+-----------+------+-----------
+TX-000002 | 2024-01-25 | income  | salary   | 3,000,000 | 월급 |
+TX-000001 | 2024-01-15 | expense | food     |    15,000 | 점심 | meal,lunch
+
+최신순 2건 표시 (--limit 20)
+```
+
+**② 잘못된 행이 섞인 파일 / 없는 파일** (3.1~3.8 데이터에 이어서 실행)
+
+행마다 `add` 와 같은 검증을 합니다. 올바른 행만 등록하고, 잘못된 행은 `n행: 사유` 를 보여 주고 건너뜁니다. 파일이 없으면 종료 코드 3 입니다.
+
+**입력/요청**
+
+```bash
+cat import.csv                              # 7행 중 3행이 잘못된 파일
+python -m budget_app import --from import.csv
+python -m budget_app list --limit 4
+python -m budget_app import --from nothing.csv
+```
+
+**출력/화면**
+
+```text
 $ cat import.csv
 date,type,category,amount,memo,tags
 2024-03-01,expense,food,12000,점심,meal
@@ -453,6 +524,87 @@ $ python -m budget_app import --from nothing.csv
 [힌트] --from 경로를 확인하세요.
 $ echo $?
 3
+```
+
+#### 3.9.3 export 하기 (가계부 → CSV)
+
+`--out` 에 만들 파일 경로를 넣고, 기간 조건(`--month` 또는 `--from/--to`)을 **반드시** 함께 줍니다. `--month 2024-01` 은 `--from 2024-01-01 --to 2024-01-31` 과 같습니다. 검색 조건(`--category/--type/--q/--tag`)으로 더 좁힐 수도 있습니다.
+
+만들어지는 파일은 항상 같은 형식입니다: 첫 줄 헤더 `date,type,category,amount,memo,tags`(순서 고정), 6개 컬럼 모두 기록, UTF-8, 날짜 오름차순, 쉼표가 든 값은 큰따옴표로 감쌈. 거래 id 는 기록하지 않습니다.
+
+**입력/요청**
+
+```bash
+python -m budget_app export --out export.csv --month 2024-01
+cat export.csv                              # 만들어진 파일 확인
+python -m budget_app export --out all.csv   # 기간 조건 없음 → 오류
+python -m budget_app export --out q1.csv --from 2024-01-01 --to 2024-03-31 --type expense   # 검색 조건도 사용 가능
+```
+
+**출력/화면**
+
+```text
+$ python -m budget_app export --out export.csv --month 2024-01
+[완료] export.csv (5 records)
+
+$ cat export.csv
+date,type,category,amount,memo,tags
+2024-01-05,expense,rent,150000,1월 월세,fixed
+2024-01-12,expense,transport,25000,택시,late
+2024-01-14,income,salary,3000000,1월 월급,
+2024-01-15,expense,food,15000,점심 김밥,"meal,lunch"
+2024-01-20,expense,food,30000,저녁 김치찌개,meal
+
+$ python -m budget_app export --out all.csv
+[오류] export 에는 기간 조건이 필요합니다.
+[힌트] --month YYYY-MM 또는 --from YYYY-MM-DD --to YYYY-MM-DD 를 지정하세요.
+$ echo $?
+1
+```
+
+#### 3.9.4 export → import 왕복
+
+export 한 파일은 그대로 다시 import 할 수 있습니다. 단, import 는 중복을 검사하지 않고 행마다 새 id 를 발급하므로 **같은 저장 폴더로 다시 가져오면 거래가 두 번 들어갑니다.** 연습할 때는 `--data-dir` 로 다른 저장 폴더를 지정합니다.
+
+**입력/요청**
+
+```bash
+python -m budget_app export --month 2024-01 --out backup.csv
+cat backup.csv
+python -m budget_app --data-dir test_data import --from backup.csv   # 다른 저장 폴더로 가져오기
+python -m budget_app --data-dir test_data list
+ls
+```
+
+**출력/화면**
+
+```text
+$ python -m budget_app export --month 2024-01 --out backup.csv
+[완료] backup.csv (2 records)
+
+$ cat backup.csv
+date,type,category,amount,memo,tags
+2024-01-15,expense,food,15000,점심,"meal,lunch"
+2024-01-25,income,salary,3000000,월급,
+
+$ python -m budget_app --data-dir test_data import --from backup.csv
+[초기화] 저장 폴더를 만들었습니다: test_data
+[초기화] 기본 카테고리를 생성했습니다: food, transport, rent, salary, etc
+[완료] imported=2, skipped=0
+
+$ python -m budget_app --data-dir test_data list
+ID        | 날짜       | 타입    | 카테고리 |      금액 | 메모 | 태그
+----------+------------+---------+----------+-----------+------+-----------
+TX-000002 | 2024-01-25 | income  | salary   | 3,000,000 | 월급 |
+TX-000001 | 2024-01-15 | expense | food     |    15,000 | 점심 | meal,lunch
+
+최신순 2건 표시 (--limit 20)
+
+$ ls
+backup.csv
+data
+my.csv
+test_data
 ```
 
 ## 4. 데이터 저장
@@ -637,6 +789,20 @@ date,type,category,amount,memo,tags
 2024-01-25,income,salary,3000000,월급,
 ```
 
+**import 가 읽을 수 있는 파일**
+
+| 경우 | 결과 |
+| --- | --- |
+| 컬럼 순서가 다름 (`amount,date,category,type`) | 읽음. 헤더 이름으로 칸을 찾습니다 |
+| `memo`, `tags` 컬럼이 없음 | 읽음. 빈 값으로 처리합니다 |
+| 모르는 컬럼이 더 있음 | 그 컬럼만 무시하고 읽습니다 |
+| 금액에 쉼표 (`"12,000"`) | 12000 으로 읽습니다 |
+| UTF-8 BOM (엑셀 "CSV UTF-8" 저장) | 읽음 |
+| 필수 컬럼(`date,type,category,amount`) 누락 | **파일 전체 거부** (종료 코드 1) |
+| 구분자가 쉼표가 아님 (`;` 등) | **파일 전체 거부** (한 줄이 컬럼 하나로 읽혀 필수 컬럼 누락) |
+| UTF-8 이 아님 (CP949/EUC-KR) | **파일 전체 거부** (`UTF-8 로 읽을 수 없는 파일입니다`) |
+| 날짜가 `YYYY-MM-DD` 가 아님, 타입이 `income/expense` 가 아님, 미등록 카테고리, 금액 0 이하 | **그 행만 건너뜀**, 나머지 행은 가져옴 |
+
 - **import**: 행마다 add 와 같은 검증을 하고, 실패한 행은 `n행: 사유` 와 함께 건너뜁니다(`skipped`). 유효한 행에는 새 id 가 발급됩니다. 필수 헤더가 없으면 아무것도 가져오지 않고 오류로 종료합니다. BOM 이 있는 UTF-8(엑셀 저장)도 읽습니다.
 - **export**: `--month` 또는 `--from/--to` 중 하나 이상이 필수입니다. `--category/--type/--q/--tag` 조건도 함께 쓸 수 있습니다. 날짜 오름차순으로 기록하며, export 결과를 그대로 import 할 수 있습니다.
 
@@ -795,9 +961,9 @@ cp data/backups/<타임스탬프>/*.jsonl data/        # 백업으로 복구
 
 ```text
 $ python -m budget_app backup
-[백업 완료] data/backups/20261230-163042 (transactions.jsonl, categories.jsonl, budgets.jsonl, recurring.jsonl)
+[백업 완료] data/backups/20270102-211621 (transactions.jsonl, categories.jsonl, budgets.jsonl, recurring.jsonl)
 
-$ ls data/backups/20261230-163042
+$ ls data/backups/20270102-211621
 budgets.jsonl
 categories.jsonl
 recurring.jsonl
@@ -814,7 +980,7 @@ TX-000012 | 2024-03-25 | income | salary   | 3,000,000 | 3월 월급 |
 
 최신순 2건 표시 (--limit 2)
 
-$ cp data/backups/20261230-163042/*.jsonl data/
+$ cp data/backups/20270102-211621/*.jsonl data/
 
 $ python -m budget_app list --limit 2
 ID        | 날짜       | 타입    | 카테고리 |      금액 | 메모 | 태그
