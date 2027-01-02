@@ -873,6 +873,99 @@ $ head -n 2 data/recurring.jsonl
 
 모든 오류는 스택트레이스 없이 `[오류] 원인` + `[힌트] 해결 방법` 형식으로 stderr 에 출력됩니다.
 
+0 과 0 이 아닌 값의 구분은 셸의 표준 규칙이고, 1·2·130 은 관례, 3·4 는 이 프로그램이 정한 값입니다.
+
+### 5.1 오류 상황별 종료 코드 (실제 실행 결과)
+
+아래 상황을 모두 실제로 실행해 확인했습니다. 정상 실행은 0, 오류 상황은 모두 0 이 아닌 코드로 끝납니다.
+
+| 상황 | 명령 | 종료 코드 |
+| --- | --- | --- |
+| 정상 실행 | `list` | **0** |
+| 도움말 | `add --help` | **0** |
+| 기간 조건 없이 export | `export --out x.csv` | 1 |
+| 대화형 입력 중 입력 종료 (EOF) | `add` 실행 후 입력 없이 Ctrl+D | 1 |
+| 시작일이 종료일보다 늦음 | `search --from 2024-02-01 --to 2024-01-01` | 1 |
+| 잘못된 날짜 옵션 | `search --from 2024-13-01` | 2 |
+| 음수 금액 옵션 | `budget set --month 2024-01 --amount -5` | 2 |
+| 없는 명령 (오타) | `listt` | 2 |
+| 숫자 자리에 글자 | `list --limit abc` | 2 |
+| 없는 id 삭제 | `delete --id TX-999999` | 3 |
+| 없는 id 수정 | `update --id TX-000001 --amount 1` | 3 |
+| 없는 파일 import | `import --from nothing.csv` | 3 |
+| 없는 카테고리 삭제 | `category remove food2` | 3 |
+| 저장 파일을 읽을 수 없음 (`chmod 000 data/transactions.jsonl` 로 재현) | `list` | 4 |
+
+같은 잘못된 날짜라도 **옵션 값 자체가 형식에 맞지 않으면** 명령 해석 단계(argparse)에서 걸려 2, **형식은 맞지만 날짜끼리 비교해서 틀리면** 검증 단계에서 걸려 1 이 됩니다.
+
+### 5.2 종료 코드 확인하는 방법
+
+명령을 실행한 **바로 다음에** `echo $?` 를 입력하면 방금 끝난 명령의 종료 코드가 나옵니다. 명령 뒤에 `; echo $?` 를 붙이면 한 줄로 확인할 수 있습니다.
+
+**입력/요청**
+
+```bash
+python -m budget_app delete --id TX-999999; echo $?
+python -m budget_app export --out x.csv; echo $?
+python -m budget_app listt; echo $?
+```
+
+**출력/화면**
+
+```text
+$ python -m budget_app delete --id TX-999999; echo $?
+[오류] 없는 데이터입니다: id=TX-999999
+[힌트] list 또는 search 로 id 를 확인하세요.
+3
+
+$ python -m budget_app export --out x.csv; echo $?
+[오류] export 에는 기간 조건이 필요합니다.
+[힌트] --month YYYY-MM 또는 --from YYYY-MM-DD --to YYYY-MM-DD 를 지정하세요.
+1
+
+$ python -m budget_app listt; echo $?
+[오류] 잘못된 명령/옵션입니다: argument <command>: invalid choice: 'listt', maybe you meant 'list'? (choose from 'add', 'list', 'search', 'summary', 'budget', 'category', 'update', 'delete', 'import', 'export', 'recurring', 'backup')
+[힌트] 'python -m budget_app --help' 로 사용법을 확인하세요.
+2
+```
+
+화면 출력과 오류 메시지 없이 **종료 코드만** 보고 싶으면 `>/dev/null 2>&1` 을 붙입니다. `>/dev/null` 은 일반 출력(stdout)을, `2>&1` 은 오류 메시지(stderr)까지 같은 곳으로 보내 버립니다.
+
+**입력/요청**
+
+```bash
+python -m budget_app category list >/dev/null 2>&1; echo $?
+python -m budget_app add --help >/dev/null 2>&1; echo $?
+python -m budget_app export --out x.csv >/dev/null 2>&1; echo $?
+python -m budget_app search --from 2024-13-01 >/dev/null 2>&1; echo $?
+python -m budget_app listt >/dev/null 2>&1; echo $?
+python -m budget_app delete --id TX-999999 >/dev/null 2>&1; echo $?
+python -m budget_app import --from nothing.csv >/dev/null 2>&1; echo $?
+```
+
+**출력/화면**
+
+```text
+$ python -m budget_app category list >/dev/null 2>&1; echo $?
+0
+$ python -m budget_app add --help >/dev/null 2>&1; echo $?
+0
+$ python -m budget_app export --out x.csv >/dev/null 2>&1; echo $?
+1
+$ python -m budget_app search --from 2024-13-01 >/dev/null 2>&1; echo $?
+2
+$ python -m budget_app listt >/dev/null 2>&1; echo $?
+2
+$ python -m budget_app delete --id TX-999999 >/dev/null 2>&1; echo $?
+3
+$ python -m budget_app import --from nothing.csv >/dev/null 2>&1; echo $?
+3
+```
+
+- `echo $?` 는 **바로 직전 명령**의 결과만 보여 줍니다. 중간에 다른 명령(`ls` 등)을 실행하면 그 명령의 코드로 바뀝니다.
+- macOS 는 `python` 대신 `python3` 로 실행합니다.
+- 자동 테스트(`python -m unittest discover -s tests`)에서도 오류 상황의 종료 코드를 검사합니다.
+
 ## 6. 설계 설명
 
 과제 문서 "3. 과제 목표"에서 스스로 설명할 수 있어야 하는 5가지와, 이 README 에서 설명한 위치입니다.
@@ -1015,9 +1108,9 @@ cp data/backups/<타임스탬프>/*.jsonl data/        # 백업으로 복구
 
 ```text
 $ python -m budget_app backup
-[백업 완료] data/backups/20270102-213215 (transactions.jsonl, categories.jsonl, budgets.jsonl, recurring.jsonl)
+[백업 완료] data/backups/20270102-215316 (transactions.jsonl, categories.jsonl, budgets.jsonl, recurring.jsonl)
 
-$ ls data/backups/20270102-213215
+$ ls data/backups/20270102-215316
 budgets.jsonl
 categories.jsonl
 recurring.jsonl
@@ -1034,7 +1127,7 @@ TX-000012 | 2024-03-25 | income | salary   | 3,000,000 | 3월 월급 |
 
 최신순 2건 표시 (--limit 2)
 
-$ cp data/backups/20270102-213215/*.jsonl data/
+$ cp data/backups/20270102-215316/*.jsonl data/
 
 $ python -m budget_app list --limit 2
 ID        | 날짜       | 타입    | 카테고리 |      금액 | 메모 | 태그
