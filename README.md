@@ -1,23 +1,82 @@
 # 콘솔 가계부 (budget_app)
 
-파일 입출력 기반의 **콘솔 가계부**입니다. 수입/지출 기록, 수정/삭제, 검색, 월별 요약, 카테고리 관리, 예산 초과 경고, CSV 가져오기/내보내기, 백업을 지원합니다.
+파일 입출력 기반의 **콘솔 가계부**입니다. 수입/지출 기록, 수정/삭제, 검색, 월별 요약, 카테고리 관리, 예산 초과 경고, CSV 가져오기/내보내기, 반복 내역 자동 생성, 백업을 지원합니다.
 표준 라이브러리만 사용하며(Python 3.10+), 제너레이터 스트리밍 · 데코레이터 · 타입 힌트 · 계층 분리로 "예외 상황에서도 데이터가 안전한 작은 서비스"를 목표로 설계했습니다.
+
+> 과제 미션: '작은 서비스'란 기능이 많은 것이 아니라 **예외 상황에서도 데이터가 안전한 것**이다.
+
+## 목차
+
+1. [실행 방법](#1-실행-방법)
+2. [명령 요약](#2-명령-요약)
+3. [기능별 상세](#3-기능별-상세) — add · list · search · summary · budget · category · update · delete · import/export
+4. [데이터 저장](#4-데이터-저장) — 저장 파일, 재실행 후 유지 확인
+5. [import/export CSV 스키마](#5-importexport-csv-스키마)
+6. [종료 코드](#6-종료-코드)
+7. [설계 설명](#7-설계-설명)
+8. [보너스 과제 상세](#8-보너스-과제-상세)
+9. [테스트](#9-테스트)
 
 ---
 
-## 0. 과제 정리
+## 1. 실행 방법
 
-### 미션
-> '작은 서비스'란 기능이 많은 것이 아니라 **예외 상황에서도 데이터가 안전한 것**이다.
+```bash
+# Python 3.10 이상, 설치할 패키지 없음
+python -m budget_app --help              # 전체 명령 목록
+python -m budget_app <command> --help    # 명령별 사용법
+python -m budget_app --data-dir ./mydata list   # 저장 폴더 변경 (명령 뒤에 써도 됨)
+python -m budget_app --verbose list      # 실행 로그/소요 시간을 화면에도 출력
 
-Python 으로 파일 입출력 기반 가계부 콘솔 프로그램을 만든다. 데이터는 프로그램 종료 후에도 유지되도록 JSONL 또는 CSV 로 영구 저장하고,
-저장 파일은 **제너레이터로 스트리밍** 처리하며, 공통 기능은 **데코레이터**로 분리하고, **타입 힌트**로 계약을 명확히 하며, **모듈 분리**로 유지보수 가능한 구조를 만든다.
+# 테스트
+python -m unittest discover -s tests -v
+```
 
-### 최종 결과물
+> **실행 위치**: `budget_app/` 폴더가 있는 **프로젝트 폴더(이 README 가 있는 곳)** 에서 실행합니다. 다른 폴더에서 실행하면 `No module named budget_app` 오류가 납니다.
+>
+> **`-m` 이 필요한 이유**: `budget_app` 은 파일 하나가 아니라 여러 모듈로 된 **패키지(폴더)** 입니다. `python -m budget_app` 은 "budget_app 을 **패키지로** 불러온 뒤 그 안의 `__main__.py` 를 실행하라"는 뜻입니다. 패키지 안의 모듈들은 `from .cli import main` 처럼 같은 패키지 기준의 상대 import 를 쓰기 때문에, 패키지로 실행해야만 동작합니다. `-m` 없이 `python budget_app` 이나 `python budget_app/__main__.py` 로 실행하면 `__main__.py` 가 패키지 밖의 단독 파일로 실행되어 다음 오류가 납니다.
+>
+> ```text
+> ImportError: attempted relative import with no known parent package
+> ```
+>
+> **macOS**: `python` 명령이 없으면 `python3 -m budget_app ...` 으로 실행합니다(README 의 `python` 은 `python3` 로 바꿔 읽으면 됩니다).
 
-아래 9가지 기능이 모두 동작합니다. 각 기능의 **입력/요청**은 실행할 명령이고, **출력/화면**은 빈 폴더에서 위에서부터 순서대로 실제로 실행해 캡처한 결과입니다(대화형 입력값 포함, 오류일 때는 `echo $?` 로 종료 코드 표시).
+> **옵션 표기**: 리눅스(GNU) 표준을 따라 긴 옵션은 `--limit`, `--month` 처럼 `--` 로, 도움말은 `-h/--help` 로 통일했습니다.
 
-#### 1. 거래 추가 (`add`)
+## 2. 명령 요약
+
+| 명령 | 사용법 | 입력 방식 |
+| --- | --- | --- |
+| add | `add` | 대화형 |
+| list | `list [--limit N]` (기본 20) | 옵션 |
+| search | `search [--from D] [--to D] [--category C] [--type T] [--q KW] [--tag TAG] [--limit N]` | 옵션 |
+| summary | `summary --month YYYY-MM [--top N]` (기본 3) | 옵션 |
+| budget | `budget set --month YYYY-MM --amount N` / `budget show --month YYYY-MM` / `budget list` | 옵션 |
+| category | `category list` / `category add [NAME]` / `category remove [NAME] [--replace OTHER]` | 이름 생략 시 대화형 |
+| update | `update --id ID [--date] [--type] [--category] [--amount] [--memo] [--tags]` | **옵션 방식(고정)** |
+| delete | `delete --id ID` | 옵션 |
+| import | `import --from FILE.csv` | 옵션 |
+| export | `export --out FILE.csv (--month YYYY-MM \| --from D --to D) [검색 조건]` | 옵션 |
+| recurring | `recurring add` / `recurring list` / `recurring remove --id RC-0001` / `recurring apply --month YYYY-MM` | add 는 대화형, 나머지는 옵션 |
+| backup | `backup` | - |
+
+### 2.1 update 규칙 (옵션 방식으로 고정)
+- `--id` 는 필수, 나머지는 **지정한 항목만** 변경합니다. 아무 항목도 없으면 오류.
+- `--memo ""`, `--tags ""` 처럼 빈 문자열을 주면 메모/태그를 지웁니다.
+- 바꾸려는 값도 add 와 같은 검증(날짜 형식, 양수 금액, 등록된 카테고리)을 거칩니다.
+
+### 2.2 카테고리 삭제 규칙
+- 해당 카테고리를 쓰는 거래나 반복 내역이 있으면 **삭제를 막고** 건수와 함께 `--replace` 사용을 안내합니다.
+- `category remove food --replace etc` → 거래와 반복 내역의 카테고리를 `etc` 로 바꾼 뒤(원자적 재작성) `food` 를 삭제합니다.
+
+각 명령의 자세한 입력/요청과 실제 출력/화면은 [3. 기능별 상세](#3-기능별-상세), 보너스 명령(`recurring`, `backup`)은 [8. 보너스 과제 상세](#8-보너스-과제-상세) 에 있습니다.
+
+## 3. 기능별 상세
+
+각 기능의 **입력/요청**은 실행할 명령이고, **출력/화면**은 빈 폴더에서 3.1 부터 순서대로 실제로 실행해 캡처한 결과입니다. 대화형 입력값도 화면에 보이는 그대로 포함했고, 오류일 때는 `echo $?` 로 종료 코드를 함께 보였습니다([6. 종료 코드](#6-종료-코드)).
+
+### 3.1 거래 추가 (`add`)
 
 날짜/타입/카테고리/금액/메모/태그를 **대화형으로** 순서대로 입력합니다. 잘못된 값은 `[오류]` + `[힌트]` 를 보여 주고 같은 항목을 다시 묻습니다.
 
@@ -66,7 +125,7 @@ $ python -m budget_app add
 [저장 완료] id=TX-000002
 ```
 
-#### 2. 거래 목록 (`list`)
+### 3.2 거래 목록 (`list`)
 
 최신순(날짜 → 같은 날은 등록 순서)으로 출력합니다. 파일을 한 줄씩 읽는 제너레이터로 처리하고 상위 N건만 메모리에 둡니다.
 
@@ -92,7 +151,7 @@ TX-000001 | 2024-01-15 | expense | food     |  15,000 | 점심 김밥     | meal
 최신순 5건 표시 (--limit 5)
 ```
 
-#### 3. 거래 검색 (`search`)
+### 3.3 거래 검색 (`search`)
 
 조건은 모두 AND 로 결합되며 결과는 최신순입니다.
 
@@ -136,7 +195,7 @@ $ echo $?
 1
 ```
 
-#### 4. 월별 요약 (`summary`)
+### 3.4 월별 요약 (`summary`)
 
 총수입/총지출/잔액과 카테고리별 지출 TOP N 을 보여 줍니다. 예산이 있으면 사용률과 초과 경고를 함께, 거래가 없는 달은 `[데이터 없음]` 을 출력합니다.
 
@@ -180,7 +239,7 @@ $ python -m budget_app summary --month 2024-03
 [데이터 없음] 2024-03 에 등록된 거래가 없습니다.
 ```
 
-#### 5. 예산 설정/조회 (`budget`)
+### 3.5 예산 설정/조회 (`budget`)
 
 월 예산을 `budgets.jsonl` 에 저장합니다(같은 달은 덮어씀). 결과는 위 `summary` 의 예산 사용률/경고로 확인합니다.
 
@@ -209,7 +268,7 @@ $ python -m budget_app budget list
 - 2024-02: 400,000원
 ```
 
-#### 6. 카테고리 관리 (`category`)
+### 3.6 카테고리 관리 (`category`)
 
 처음 실행하면 기본 카테고리를 자동으로 만듭니다. **사용 중인 카테고리는 삭제를 막고**, `--replace` 로 대체 카테고리를 주면 거래를 옮긴 뒤 삭제합니다.
 
@@ -269,7 +328,7 @@ $ python -m budget_app category list
 - etc
 ```
 
-#### 7. 거래 수정 (`update`)
+### 3.7 거래 수정 (`update`)
 
 **옵션 방식으로 고정**했습니다. `--id` 는 필수이고, 지정한 항목만 바뀝니다. `--memo ""`, `--tags ""` 는 값을 지웁니다.
 
@@ -307,7 +366,7 @@ $ echo $?
 1
 ```
 
-#### 8. 거래 삭제 (`delete`)
+### 3.8 거래 삭제 (`delete`)
 
 없는 id 는 `없는 데이터` 로 처리하고 종료 코드 3 을 돌려줍니다.
 
@@ -330,7 +389,7 @@ $ echo $?
 3
 ```
 
-#### 9. 가져오기/내보내기 (`import` / `export`)
+### 3.9 가져오기/내보내기 (`import` / `export`)
 
 export 는 `--month` 또는 `--from/--to` 기간 조건이 **필수**입니다. import 는 행마다 검증해 올바른 행만 등록하고, 나머지는 사유와 함께 건너뜁니다.
 
@@ -396,18 +455,28 @@ $ echo $?
 3
 ```
 
-#### 추가 조건 (최종 결과물의 필수 구성)
+## 4. 데이터 저장
 
-| 조건 | 충족 내용 |
-| --- | --- |
-| 데이터는 3개 이상 파일로 영구 저장 | `data/transactions.jsonl`, `data/categories.jsonl`, `data/budgets.jsonl` + 보너스 `data/recurring.jsonl` (JSONL 4개). 첫 실행 시 자동 생성, `--data-dir` 로 위치 변경 |
-| 재실행 후에도 거래/카테고리/예산 유지 | 아래 [재실행 후 데이터 유지 확인](#재실행-후-데이터-유지-확인), 테스트 `PersistenceTest` |
-| README 에 실행 방법 | [1. 실행 방법](#1-실행-방법) |
-| README 에 저장 파일 위치/형식 | [5. 저장 파일 위치/형식](#5-저장-파일-위치형식) |
-| README 에 주요 명령 예시 | 위 기능별 입력/요청 · 출력/화면, [2. 명령 요약](#2-명령-요약) |
-| README 에 import/export CSV 스키마 | [6. import/export CSV 스키마](#6-importexport-csv-스키마) |
+### 4.1 저장 파일 위치/형식
 
-#### 재실행 후 데이터 유지 확인
+- 기본 폴더: `./data` (실행 위치 기준). `--data-dir <경로>` 로 변경.
+- 포맷: **JSONL** (UTF-8, 한 줄 = JSON 객체 1개). 첫 실행 시 4개 파일을 자동 생성합니다.
+
+| 파일 | 내용 | 한 줄 예시 |
+| --- | --- | --- |
+| `transactions.jsonl` | 거래 내역 | `{"id": "TX-000001", "type": "expense", "date": "2024-01-15", "amount": 15000, "category": "food", "memo": "점심", "tags": ["meal"]}` |
+| `categories.jsonl` | 카테고리 | `{"name": "food"}` |
+| `budgets.jsonl` | 월 예산 | `{"month": "2024-01", "amount": 500000}` |
+| `recurring.jsonl` | 반복 내역 규칙 (보너스) | `{"id": "RC-0001", "type": "income", "category": "salary", "amount": 3000000, "day": 25, "memo": "월급", "tags": [], "start": "2024-01", "end": null, "applied": ["2024-04"]}` |
+| `app.log` | 실행 로그 (데코레이터가 기록) | `2024-01-15 12:00:00 INFO start cmd_list` |
+| `backups/<타임스탬프>/` | `backup` 결과 | 위 4개 파일의 복사본 |
+
+- **Transaction 필드**: `id`(`TX-` + 6자리, 유일), `type`(`income`/`expense`), `date`(YYYY-MM-DD), `amount`(양의 정수), `category`(등록된 카테고리), `memo`(선택), `tags`(선택, 문자열 배열)
+- id 는 저장된 최대 번호 + 1 로 발급합니다.
+- 손상된 줄은 경고(`[경고] transactions.jsonl:7 줄이 손상되어 건너뜁니다.`)를 출력하고 건너뜁니다. 프로그램은 멈추지 않습니다.
+- **추가(add/import)** 는 파일 끝에 append, **수정/삭제/카테고리 대체/예산 설정/반복 내역 갱신** 은 임시 파일에 전체를 다시 쓴 뒤 `os.replace` 로 교체합니다. 쓰는 도중 오류가 나도 원본은 그대로 남습니다.
+
+### 4.2 재실행 후 데이터 유지 확인
 
 명령 하나가 실행될 때마다 프로그램이 시작되고 끝납니다. 즉 **모든 명령 실행이 '종료 후 재실행'** 이고, 데이터는 메모리가 아니라 `data/` 폴더의 파일에만 있습니다. 아래는 빈 폴더에서 거래/카테고리/예산을 저장한 뒤, **매번 새 `python` 프로세스로 다시 실행**해 그대로 남아 있는지 확인한 실제 화면입니다.
 
@@ -498,7 +567,11 @@ recurring.jsonl
 transactions.jsonl
 ```
 
-#### 저장 파일 내용
+같은 내용을 자동 테스트 `PersistenceTest` 로도 확인합니다(별도 프로세스로 저장 → 다시 실행해 조회).
+
+### 4.3 저장 파일 내용
+
+3장 실행 후 `data/` 폴더의 실제 파일입니다.
 
 **입력/요청**
 
@@ -534,98 +607,18 @@ $ head -n 2 data/recurring.jsonl
 {"id": "RC-0002", "type": "expense", "category": "rent", "amount": 500000, "day": 31, "memo": "월세", "tags": ["fixed"], "start": "2024-03", "end": "2024-06", "applied": ["2024-04"]}
 ```
 
-### 학습 목표 (스스로 설명할 수 있어야 하는 것)
-1. 파일 기반 저장(JSONL/CSV)으로 CRUD/검색/요약/입출력 구현 → [5. 저장 파일](#5-저장-파일-위치형식)
-2. 모델/저장소/서비스/CLI 계층의 책임 → [7. 설계 설명](#7-설계-설명)
-3. `yield` 제너레이터로 대용량 파일을 스트리밍하는 이유와 동작 → [7.2](#72-제너레이터-스트리밍)
-4. 데코레이터로 공통 관심사(로그/예외/시간) 분리 → [7.3](#73-데코레이터로-공통-관심사-분리)
-5. 타입 힌트로 입출력 계약을 명확히 했을 때의 이점 → [7.4](#74-타입-힌트로-계약-명확화)
+### 4.4 과제 필수 구성 확인
 
----
-
-## 1. 실행 방법
-
-```bash
-# Python 3.10 이상, 설치할 패키지 없음
-python -m budget_app --help              # 전체 명령 목록
-python -m budget_app <command> --help    # 명령별 사용법
-python -m budget_app --data-dir ./mydata list   # 저장 폴더 변경 (명령 뒤에 써도 됨)
-python -m budget_app --verbose list      # 실행 로그/소요 시간을 화면에도 출력
-
-# 테스트
-python -m unittest discover -s tests -v
-```
-
-> **옵션 표기**: 리눅스(GNU) 표준을 따라 긴 옵션은 `--limit`, `--month` 처럼 `--` 로, 도움말은 `-h/--help` 로 통일했습니다.
-
-## 2. 명령 요약
-
-| 명령 | 사용법 | 입력 방식 |
-| --- | --- | --- |
-| add | `add` | 대화형 |
-| list | `list [--limit N]` (기본 20) | 옵션 |
-| search | `search [--from D] [--to D] [--category C] [--type T] [--q KW] [--tag TAG] [--limit N]` | 옵션 |
-| summary | `summary --month YYYY-MM [--top N]` (기본 3) | 옵션 |
-| budget | `budget set --month YYYY-MM --amount N` / `budget show --month YYYY-MM` / `budget list` | 옵션 |
-| category | `category list` / `category add [NAME]` / `category remove [NAME] [--replace OTHER]` | 이름 생략 시 대화형 |
-| update | `update --id ID [--date] [--type] [--category] [--amount] [--memo] [--tags]` | **옵션 방식(고정)** |
-| delete | `delete --id ID` | 옵션 |
-| import | `import --from FILE.csv` | 옵션 |
-| export | `export --out FILE.csv (--month YYYY-MM \| --from D --to D) [검색 조건]` | 옵션 |
-| recurring | `recurring add` / `recurring list` / `recurring remove --id RC-0001` / `recurring apply --month YYYY-MM` | add 는 대화형, 나머지는 옵션 |
-| backup | `backup` | - |
-
-### update 규칙 (옵션 방식으로 고정)
-- `--id` 는 필수, 나머지는 **지정한 항목만** 변경합니다. 아무 항목도 없으면 오류.
-- `--memo ""`, `--tags ""` 처럼 빈 문자열을 주면 메모/태그를 지웁니다.
-- 바꾸려는 값도 add 와 같은 검증(날짜 형식, 양수 금액, 등록된 카테고리)을 거칩니다.
-
-### 카테고리 삭제 규칙
-- 해당 카테고리를 쓰는 거래나 반복 내역이 있으면 **삭제를 막고** 건수와 함께 `--replace` 사용을 안내합니다.
-- `category remove food --replace etc` → 거래와 반복 내역의 카테고리를 `etc` 로 바꾼 뒤(원자적 재작성) `food` 를 삭제합니다.
-
-## 3. 주요 명령 예시
-
-기능별 명령과 실제 실행 화면은 [0. 과제 정리 → 최종 결과물](#최종-결과물) 에 모두 있습니다. 보너스 기능의 상세 설명·코드·실행 화면은 [8. 보너스 과제 상세](#8-보너스-과제-상세) 에 있습니다.
-
-```bash
-python -m budget_app backup          # data/backups/<타임스탬프>/ 에 데이터 파일 4개 복사
-python -m budget_app --verbose list   # 실행 로그와 소요 시간을 화면에도 출력
-```
-
-## 4. 종료 코드
-
-| 코드 | 의미 |
+| 조건 | 충족 내용 |
 | --- | --- |
-| 0 | 정상 종료 (`--help` 포함) |
-| 1 | 입력 검증 오류 / 기타 오류 |
-| 2 | 명령·옵션 사용법 오류 (알 수 없는 명령, 잘못된 옵션 값) |
-| 3 | 없는 데이터 (없는 id, 없는 카테고리, 없는 import 파일) |
-| 4 | 파일 저장소 읽기/쓰기 오류 |
-| 130 | 사용자가 Ctrl+C 로 취소 |
+| 데이터는 3개 이상 파일로 영구 저장 | `data/transactions.jsonl`, `data/categories.jsonl`, `data/budgets.jsonl` + 보너스 `data/recurring.jsonl` (JSONL 4개). 첫 실행 시 자동 생성, `--data-dir` 로 위치 변경 |
+| 재실행 후에도 거래/카테고리/예산 유지 | [4.2 재실행 후 데이터 유지 확인](#42-재실행-후-데이터-유지-확인), 테스트 `PersistenceTest` |
+| README 에 실행 방법 | [1. 실행 방법](#1-실행-방법) |
+| README 에 저장 파일 위치/형식 | [4.1 저장 파일 위치/형식](#41-저장-파일-위치형식) |
+| README 에 주요 명령 예시 | [2. 명령 요약](#2-명령-요약), [3. 기능별 상세](#3-기능별-상세) |
+| README 에 import/export CSV 스키마 | [5. import/export CSV 스키마](#5-importexport-csv-스키마) |
 
-모든 오류는 스택트레이스 없이 `[오류] 원인` + `[힌트] 해결 방법` 형식으로 stderr 에 출력됩니다.
-
-## 5. 저장 파일 위치/형식
-
-- 기본 폴더: `./data` (실행 위치 기준). `--data-dir <경로>` 로 변경.
-- 포맷: **JSONL** (UTF-8, 한 줄 = JSON 객체 1개). 첫 실행 시 4개 파일을 자동 생성합니다.
-
-| 파일 | 내용 | 한 줄 예시 |
-| --- | --- | --- |
-| `transactions.jsonl` | 거래 내역 | `{"id": "TX-000001", "type": "expense", "date": "2024-01-15", "amount": 15000, "category": "food", "memo": "점심", "tags": ["meal"]}` |
-| `categories.jsonl` | 카테고리 | `{"name": "food"}` |
-| `budgets.jsonl` | 월 예산 | `{"month": "2024-01", "amount": 500000}` |
-| `recurring.jsonl` | 반복 내역 규칙 (보너스) | `{"id": "RC-0001", "type": "income", "category": "salary", "amount": 3000000, "day": 25, "memo": "월급", "tags": [], "start": "2024-01", "end": null, "applied": ["2024-04"]}` |
-| `app.log` | 실행 로그 (데코레이터가 기록) | `2024-01-15 12:00:00 INFO start cmd_list` |
-| `backups/<타임스탬프>/` | `backup` 결과 | 위 4개 파일의 복사본 |
-
-- **Transaction 필드**: `id`(`TX-` + 6자리, 유일), `type`(`income`/`expense`), `date`(YYYY-MM-DD), `amount`(양의 정수), `category`(등록된 카테고리), `memo`(선택), `tags`(선택, 문자열 배열)
-- id 는 저장된 최대 번호 + 1 로 발급합니다.
-- 손상된 줄은 경고(`[경고] transactions.jsonl:7 줄이 손상되어 건너뜁니다.`)를 출력하고 건너뜁니다. 프로그램은 멈추지 않습니다.
-- **추가(add/import)** 는 파일 끝에 append, **수정/삭제/카테고리 대체/예산 설정/반복 내역 갱신** 은 임시 파일에 전체를 다시 쓴 뒤 `os.replace` 로 교체합니다. 쓰는 도중 오류가 나도 원본은 그대로 남습니다.
-
-## 6. import/export CSV 스키마
+## 5. import/export CSV 스키마
 
 공통: **UTF-8, 첫 줄은 헤더**, 구분자는 쉼표(`,`). 쉼표가 들어간 값은 큰따옴표로 감쌉니다(표준 CSV 규칙).
 
@@ -647,7 +640,28 @@ date,type,category,amount,memo,tags
 - **import**: 행마다 add 와 같은 검증을 하고, 실패한 행은 `n행: 사유` 와 함께 건너뜁니다(`skipped`). 유효한 행에는 새 id 가 발급됩니다. 필수 헤더가 없으면 아무것도 가져오지 않고 오류로 종료합니다. BOM 이 있는 UTF-8(엑셀 저장)도 읽습니다.
 - **export**: `--month` 또는 `--from/--to` 중 하나 이상이 필수입니다. `--category/--type/--q/--tag` 조건도 함께 쓸 수 있습니다. 날짜 오름차순으로 기록하며, export 결과를 그대로 import 할 수 있습니다.
 
+## 6. 종료 코드
+
+| 코드 | 의미 |
+| --- | --- |
+| 0 | 정상 종료 (`--help` 포함) |
+| 1 | 입력 검증 오류 / 기타 오류 |
+| 2 | 명령·옵션 사용법 오류 (알 수 없는 명령, 잘못된 옵션 값) |
+| 3 | 없는 데이터 (없는 id, 없는 카테고리, 없는 import 파일) |
+| 4 | 파일 저장소 읽기/쓰기 오류 |
+| 130 | 사용자가 Ctrl+C 로 취소 |
+
+모든 오류는 스택트레이스 없이 `[오류] 원인` + `[힌트] 해결 방법` 형식으로 stderr 에 출력됩니다.
+
 ## 7. 설계 설명
+
+과제 문서 "3. 과제 목표"에서 스스로 설명할 수 있어야 하는 5가지와, 이 README 에서 설명한 위치입니다.
+
+1. 파일 기반 저장(JSONL/CSV)으로 CRUD/검색/요약/입출력 구현 → [4.1 저장 파일 위치/형식](#41-저장-파일-위치형식)
+2. 모델/저장소/서비스/CLI 계층의 책임 → [7.1 모듈 구조](#71-모듈-구조와-계층-책임)
+3. `yield` 제너레이터로 대용량 파일을 스트리밍하는 이유와 동작 → [7.2](#72-제너레이터-스트리밍)
+4. 데코레이터로 공통 관심사(로그/예외/시간) 분리 → [7.3](#73-데코레이터로-공통-관심사-분리)
+5. 타입 힌트로 입출력 계약을 명확히 했을 때의 이점 → [7.4](#74-타입-힌트로-계약-명확화)
 
 ### 7.1 모듈 구조와 계층 책임
 
