@@ -1001,21 +1001,101 @@ budget_app/
 
 ### 6.2 제너레이터 스트리밍
 
-```python
-# storage.py
-def stream(self) -> Iterator[dict[str, Any]]:
-    with self.path.open("r", encoding="utf-8") as f:
-        for line in f:                 # 파일 객체도 한 줄씩 읽는 이터레이터
-            ...
-            yield json.loads(line)     # 한 건 넘기고 여기서 멈춤 → 다음 요청 때 재개
+핵심은 **파일 전체를 리스트로 읽어 두지 않고, 한 줄씩 꺼내서 바로 다음 단계로 흘려보내는 것**입니다.
+
+**구현: 단계별 파이프라인**
+
+```text
+transactions.jsonl
+   │ 한 줄씩
+   ▼
+① JsonlFile.stream()                 줄 → dict              (storage.py)
+   │ 하나씩
+   ▼
+② TransactionRepository.iter_all()   dict → Transaction     (storage.py)
+   │ 하나씩
+   ▼
+③ LedgerService.iter_matching()      조건에 맞는 것만 통과    (services.py, search 만)
+   │ 하나씩
+   ▼
+④ _newest_first()                    최신순 상위 N개만 남김   (services.py)
+   │
+   ▼
+화면 출력                                                    (cli.py)
 ```
 
-- `yield` 를 쓰면 함수가 값을 하나 내보내고 **멈췄다가**, 소비자가 다음 값을 요청할 때 이어서 실행됩니다. 그래서 메모리에는 **현재 한 줄**만 올라갑니다. 거래가 100만 건이어도 메모리 사용량이 일정합니다.
-- 필터도 제너레이터로 연결합니다(`iter_all → iter_matching → 집계/정렬`). 중간 리스트가 생기지 않습니다.
-- `list --limit N` 은 `heapq.nlargest(N, generator)` 로 **상위 N개만** 유지하면서 최신순을 만듭니다. 전체를 정렬하지 않으므로 O(N) 메모리면 됩니다.
-- `summary` 는 한 번의 순회로 수입/지출/카테고리별 합계를 동시에 집계합니다.
-- 수정/삭제도 `rewrite_each(transform)` 가 **원본을 스트리밍으로 읽으면서 임시 파일에 바로 씁니다**. 전체를 메모리에 올리지 않고 재작성합니다.
-- 예외: `search` 를 `--limit` 없이 실행하면 정렬을 위해 **조건에 맞는 결과만** 모읍니다. `export` 도 날짜순으로 쓰기 위해 같은 방식을 씁니다.
+①②③ 은 모두 **제너레이터**라서 거래가 한 건씩 파이프를 타고 끝까지 흘러갑니다.
+
+```python
+# ① storage.py — JsonlFile.stream: 파일을 한 줄씩 읽어 dict 로 내보냄
+def stream(self) -> Iterator[dict[str, Any]]:
+    with self.path.open("r", encoding="utf-8") as f:
+        for lineno, line in enumerate(f, start=1):   # 파일 객체는 한 줄씩 읽음 (readlines() 아님)
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                data = json.loads(line)
+            except json.JSONDecodeError:
+                _warn(f"{self.path.name}:{lineno} 줄이 손상되어 건너뜁니다.")
+                continue
+            yield data                                # 하나 내보내고 여기서 멈춤 → 다음 요청 때 이어서 실행
+
+# ② storage.py — TransactionRepository.iter_all: dict 를 거래 객체로 바꿔 내보냄
+def iter_all(self) -> Iterator[Transaction]:
+    for record in self.file.stream():
+        try:
+            yield Transaction.from_record(record)
+        except (KeyError, ValueError, TypeError):
+            _warn(...)                                # 형식이 틀린 줄은 건너뜀
+
+# ③ services.py — LedgerService.iter_matching: 조건에 맞는 것만 통과 (제너레이터 표현식)
+def iter_matching(self, flt: TransactionFilter) -> Iterator[Transaction]:
+    return (tx for tx in self.transactions.iter_all() if flt.matches(tx))
+
+# ④ services.py — _newest_first: 최신순 상위 N개만 유지
+def _newest_first(txs, limit):
+    if limit is not None:
+        return heapq.nlargest(limit, txs, key=lambda tx: tx.sort_key)
+    return sorted(txs, key=lambda tx: tx.sort_key, reverse=True)
+```
+
+- `yield`: 값을 하나 내보내고 그 자리에서 **멈춥니다.** 다음 값을 요청받으면 멈춘 곳부터 이어서 실행합니다.
+- `( ... for ... if ...)`: 제너레이터 표현식입니다. 리스트 `[ ... ]` 와 생김새는 같지만 결과를 모아 두지 않고 하나씩 만듭니다. `flt.matches(tx)` 가 날짜/카테고리/타입/키워드/태그 조건을 검사합니다.
+- `heapq.nlargest(N, ...)`: 거래를 하나씩 받으면서 **지금까지 가장 최신인 N개만** 쥐고 있습니다. 더 최신 거래가 오면 가장 오래된 것을 빼고 넣습니다. `list` 의 기본값은 `--limit 20` 입니다.
+- `sort_key` 는 `(날짜, id 번호)` 입니다. 같은 날짜면 나중에 등록한 거래가 앞에 옵니다.
+
+**실제로 실행되는 순서**
+
+단계별로 "전부 끝내고 다음 단계"가 아니라 **한 건씩 끝까지** 흘러갑니다.
+
+```text
+줄1 읽기 → 거래로 변환 → 조건 검사(통과) → 상위 N 에 넣기
+줄2 읽기 → 거래로 변환 → 조건 검사(탈락) → 버림
+줄3 읽기 → 거래로 변환 → 조건 검사(통과) → 상위 N 에 넣기
+...
+```
+
+그래서 어느 순간에도 메모리에는 **"지금 처리 중인 한 줄 + 상위 N개"** 만 있습니다.
+
+**왜 유리한가: 리스트 방식과 비교** (거래 100만 건, `list --limit 20`)
+
+| | 리스트 방식 | 제너레이터 방식 (이 프로젝트) |
+| --- | --- | --- |
+| 코드 | `txs = [Transaction(...) for line in f.readlines()]` 후 전체 정렬 | `stream → iter_all → nlargest(20)` |
+| 메모리 | 100만 건 전부 (파일 크기에 비례) | 처리 중인 1건 + 상위 20건 (**파일 크기와 무관**) |
+| 정렬 | 100만 건 전체 정렬 | 20개짜리 힙만 유지 |
+
+1. **메모리가 일정합니다.** 파일이 10배 커져도 `list` 가 쓰는 메모리는 거의 그대로입니다.
+2. **걸러진 건 바로 버립니다.** search 에서 조건에 안 맞는 거래는 만들자마자 버려져 쌓이지 않습니다.
+3. **단계를 이어 붙여 재사용합니다.** 읽기/변환/거르기/정렬이 각각 독립된 단계라 따로 고치기 쉽습니다. `summary`(한 번의 순회로 수입/지출/카테고리별 합계 동시 집계), `export`, `count_by_category` 도 같은 `iter_all()` 을 씁니다.
+4. **수정/삭제도 스트리밍입니다.** `rewrite_each(transform)` 가 원본을 한 줄씩 읽으면서 임시 파일에 바로 씁니다([7.4](#74-저장-원자성-강화)).
+5. **손상된 줄이 있어도 계속됩니다.** 깨진 줄만 `[경고]` 후 건너뛰고 나머지는 정상으로 읽습니다.
+
+**한계**
+
+- **파일은 끝까지 한 번 읽어야 합니다.** 파일에는 입력한 순서대로 저장되고 날짜를 거꾸로 입력할 수도 있으므로, "가장 최신 20건"을 알려면 전부 한 번은 봐야 합니다. 제너레이터가 줄여 주는 것은 **읽는 시간이 아니라 메모리**입니다.
+- **`search` 에 `--limit` 이 없으면**(기본값: 전체) 정렬을 위해 조건에 맞는 거래를 모두 모읍니다. 그래도 파일 전체가 아니라 **조건에 맞는 것만** 메모리에 올라갑니다. 결과가 많을 것 같으면 `--limit` 을 줍니다. `export` 도 날짜순으로 쓰기 위해 같은 방식을 씁니다.
 
 ### 6.3 데코레이터로 공통 관심사 분리
 
