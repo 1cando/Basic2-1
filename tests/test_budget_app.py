@@ -80,6 +80,12 @@ class CliTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
+    def test_sample_csv_imports_cleanly(self) -> None:
+        sample = Path(__file__).resolve().parent.parent / "examples" / "sample.csv"
+        code, out, _ = run(self.data, "import", "--from", str(sample))
+        self.assertEqual(code, 0)
+        self.assertIn("imported=10, skipped=0", out)
+
     def test_first_run_creates_three_files_and_default_categories(self) -> None:
         code, out, _ = run(self.data, "category", "list")
         self.assertEqual(code, 0)

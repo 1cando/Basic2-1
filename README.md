@@ -399,7 +399,7 @@ CSV 파일의 거래를 가계부로 가져오거나(`import`), 가계부의 거
 
 > `<CSV 경로>` 는 실제 파일 경로로 바꿔 입력합니다(예: `my.csv`). 꺾쇠 `< >` 를 그대로 입력하면 셸이 파일 입력 기호로 해석해 `no such file or directory` 오류가 납니다.
 
-3.9.2, 3.9.3 ①, 3.9.5 는 **빈 폴더에서 처음부터 따라 한 화면**이고, 3.9.3 ② 와 3.9.4 는 3.1~3.8 데이터에 이어서 실행한 화면입니다.
+3.9.2, 3.9.3 ①②, 3.9.5 는 **빈 폴더에서 처음부터 따라 한 화면**이고, 3.9.3 ③ 과 3.9.4 는 3.1~3.8 데이터에 이어서 실행한 화면입니다.
 
 #### 3.9.1 CSV 스키마
 
@@ -482,7 +482,65 @@ date,type,category,amount,memo,tags
 
 `--from ` 까지 입력한 뒤 Finder 에서 파일을 터미널 창으로 끌어다 놓으면 전체 경로가 자동으로 입력됩니다.
 
-**① 정상 파일 가져오기** (3.9.2 에서 만든 `my.csv`)
+**① 저장소에 들어 있는 샘플 파일로 바로 해 보기** (`examples/sample.csv`, 2024년 1~2월 거래 10건)
+
+파일을 따로 만들지 않아도 import 를 바로 확인할 수 있게 샘플 CSV 를 저장소에 넣어 두었습니다. 기본 카테고리(food, transport, rent, salary, etc)만 사용하므로 처음 실행한 상태에서 모든 행이 들어갑니다.
+
+**입력/요청**
+
+```bash
+cat examples/sample.csv                     # 샘플 내용 확인
+python -m budget_app import --from examples/sample.csv
+python -m budget_app list --limit 5
+python -m budget_app summary --month 2024-01
+```
+
+**출력/화면**
+
+```text
+$ cat examples/sample.csv
+date,type,category,amount,memo,tags
+2024-01-05,expense,rent,450000,1월 월세,fixed
+2024-01-10,expense,transport,55000,교통카드 충전,
+2024-01-15,expense,food,15000,점심 김밥,"meal,lunch"
+2024-01-20,expense,food,32000,"마트, 과일","mart,fruit"
+2024-01-25,income,salary,3000000,1월 월급,
+2024-01-28,expense,etc,12000,생필품,
+2024-02-05,expense,rent,450000,2월 월세,fixed
+2024-02-12,expense,food,48000,친구 저녁,"meal,friend"
+2024-02-18,expense,transport,1500,버스,
+2024-02-25,income,salary,3000000,2월 월급,
+
+$ python -m budget_app import --from examples/sample.csv
+[초기화] 저장 폴더를 만들었습니다: data
+[초기화] 기본 카테고리를 생성했습니다: food, transport, rent, salary, etc
+[완료] imported=10, skipped=0
+
+$ python -m budget_app list --limit 5
+ID        | 날짜       | 타입    | 카테고리  |      금액 | 메모      | 태그
+----------+------------+---------+-----------+-----------+-----------+------------
+TX-000010 | 2024-02-25 | income  | salary    | 3,000,000 | 2월 월급  |
+TX-000009 | 2024-02-18 | expense | transport |     1,500 | 버스      |
+TX-000008 | 2024-02-12 | expense | food      |    48,000 | 친구 저녁 | meal,friend
+TX-000007 | 2024-02-05 | expense | rent      |   450,000 | 2월 월세  | fixed
+TX-000006 | 2024-01-28 | expense | etc       |    12,000 | 생필품    |
+
+최신순 5건 표시 (--limit 5)
+
+$ python -m budget_app summary --month 2024-01
+=== 2024-01 월별 요약 ===
+총 수입 : 3,000,000원
+총 지출 :   564,000원
+잔액    : 2,436,000원
+예산: 미설정 (budget set --month YYYY-MM --amount 금액)
+
+지출 TOP 3
+1) rent       450,000원  (79.8%)
+2) transport   55,000원  (9.8%)
+3) food        47,000원  (8.3%)
+```
+
+**② 직접 만든 파일 가져오기** (3.9.2 에서 만든 `my.csv`)
 
 **입력/요청**
 
@@ -508,7 +566,7 @@ TX-000001 | 2024-01-15 | expense | food     |    15,000 | 점심 | meal,lunch
 최신순 2건 표시 (--limit 20)
 ```
 
-**② 잘못된 행이 섞인 파일 / 없는 파일** (3.1~3.8 데이터에 이어서 실행)
+**③ 잘못된 행이 섞인 파일 / 없는 파일** (3.1~3.8 데이터에 이어서 실행)
 
 행마다 `add` 와 같은 검증을 합니다. 올바른 행만 등록하고(새 id 발급), 잘못된 행은 `n행: 사유` 를 보여 주고 건너뜁니다. 파일이 없으면 종료 코드 3 입니다.
 
@@ -957,9 +1015,9 @@ cp data/backups/<타임스탬프>/*.jsonl data/        # 백업으로 복구
 
 ```text
 $ python -m budget_app backup
-[백업 완료] data/backups/20270102-211621 (transactions.jsonl, categories.jsonl, budgets.jsonl, recurring.jsonl)
+[백업 완료] data/backups/20270102-213215 (transactions.jsonl, categories.jsonl, budgets.jsonl, recurring.jsonl)
 
-$ ls data/backups/20270102-211621
+$ ls data/backups/20270102-213215
 budgets.jsonl
 categories.jsonl
 recurring.jsonl
@@ -976,7 +1034,7 @@ TX-000012 | 2024-03-25 | income | salary   | 3,000,000 | 3월 월급 |
 
 최신순 2건 표시 (--limit 2)
 
-$ cp data/backups/20270102-211621/*.jsonl data/
+$ cp data/backups/20270102-213215/*.jsonl data/
 
 $ python -m budget_app list --limit 2
 ID        | 날짜       | 타입    | 카테고리 |      금액 | 메모 | 태그
@@ -1346,14 +1404,14 @@ $ python -m examples.atomic_demo
 
 ## 8. 테스트
 
-`tests/test_budget_app.py` (unittest, 26개)
+`tests/test_budget_app.py` (unittest, 27개)
 
 | 분류 | 확인 내용 |
 | --- | --- |
 | 입력 검증 | 날짜/월/금액/타입/태그 파싱과 잘못된 값 |
 | 기본 기능 | 첫 실행 초기화(파일 생성·기본 카테고리), 대화형 재입력, 최신순/limit, 검색 조건, 요약 + 예산 경고, 데이터 없는 달 |
 | 수정/삭제 | update/delete 와 없는 id, 사용 중 카테고리 삭제 차단과 `--replace` |
-| CSV | export → import 왕복(쉼표 포함 값), 잘못된 행 skip, 기간 조건 필수 |
+| CSV | export → import 왕복(쉼표 포함 값), 샘플 CSV(`examples/sample.csv`) 전체 import, 잘못된 행 skip, 기간 조건 필수 |
 | 오류 처리 | 종료 코드, 스택트레이스 미출력, `--help` 종료 코드 0 |
 | 재실행 후 유지 | `PersistenceTest`: **별도 python 프로세스**로 저장 → 다시 실행해 거래/카테고리/예산 확인 |
 | 보너스 | 백업, 반복 내역(검증·말일 보정·중복 방지·기간·카테고리 보호), 손상된 줄 건너뛰기, **재작성 중 오류 시 원본 보존** |
